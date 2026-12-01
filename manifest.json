@@ -1,12 +1,21 @@
 {
   "name": "BT Halftoner",
   "slug": "bt-halftoner",
-  "version": "0.5.1",
-  "download_url": "https://raw.githubusercontent.com/strummer95/bt-halftoner/main/bt-halftoner-0.5.1.zip",
+  "version": "0.5.2",
+  "download_url": "https://raw.githubusercontent.com/strummer95/bt-halftoner/main/bt-halftoner-0.5.2.zip",
   "homepage": "https://boomerts.com",
   "tested": "6.7",
   "requires": "5.8",
   "changelog": [
+    {
+      "version": "0.5.2",
+      "date": "2026-12-01",
+      "notes": [
+        "Shirt is now called Garment color, and it only dresses the halftoned side.",
+        "The original side is the file and nothing else: not the garment color, not the background removal. It is always shown on the checkerboard, so the two sides differ by exactly what the tool did. That is what settles whether a background actually came off - before, removing black on a black shirt repainted both sides black and looked like nothing had happened.",
+        "A checkerboard swatch leads the garment row if you want to see transparency on the halftoned side too."
+      ]
+    },
     {
       "version": "0.5.1",
       "date": "2026-12-01",

@@ -6,7 +6,7 @@ shortcode exists (BT Portal 0.60.0+, same pattern as the Quote tab and BT Quote)
 
 - Site: boomerts.com (AWS Lightsail Bitnami WordPress, NOT IONOS; Boomer T's is a separate company
   from Duck and Rabbit Co.)
-- Current version: **0.5.1**. Constant `BTH_VERSION`, prefix `bth_`, element ids `bth-`.
+- Current version: **0.5.2**. Constant `BTH_VERSION`, prefix `bth_`, element ids `bth-`.
 - Repo: `strummer95/bt-halftoner` (must stay **public**: the updater reads `manifest.json` through
   `api.github.com` without a token).
 
@@ -109,18 +109,27 @@ until the background is gone. `bthRemoveBg()` in `halftoner.php`, tested by `tes
 - Items keep `orig`, the pristine decoded pixels, so every pass re-reads the original rather than
   compounding.
 
-## The shirt preview can hide the work (0.5.1)
+## The left pane is the file. Everything else is the right pane. (0.5.1, 0.5.2)
 
-`paint()` composites every pixel onto the shirt colour and writes alpha 255. Remove a black
-background while the shirt swatch is black and the cleared pixels are repainted black: the two panes
-are identical and the tool looks broken. Dillon reported exactly this.
+`paint()` used to composite every pixel onto the shirt colour and write alpha 255, on BOTH panes.
+Remove a black background while the shirt swatch is black and the cleared pixels are repainted
+black: the two panes are identical and the tool looks broken. Dillon reported exactly this, then
+said what the rule should be - **the original should always be unaffected.**
 
-- `bthMix()` is pure and tested (`tests/shirt-preview.test.js`). The no-shirt path is the only one
-  that keeps the file's own alpha, so the stage checkerboard shows through.
-- First swatch in the shirt row is a checkerboard, value `none`, persisted as `bth-shirt` = `none`.
-- `bthShirtTooClose()`: when the shirt is within 12% (max-channel) of the background being removed,
-  the preview switches to no shirt once and `#bth-bgnote` says why. Once per turn-on, so picking a
-  black shirt deliberately is never fought.
+- **ORIGINAL draws `it.orig`**, the pristine decoded pixels, with `off = true` (checkerboard).
+  Neither the garment colour nor the background removal can touch it. Every item must therefore
+  carry `orig`; the built-in test square did not, and `tests/garment-preview.test.js` now fails if
+  any `items.push` site forgets it.
+- **HALFTONED draws `it.out.data`** (background removed, then halftoned) on the garment colour.
+  The two panes differ by exactly what the tool did, which is the whole point of showing two.
+- `bthMix(data, o, mode, off, sr, sg, sb)` is pure and tested. `off` is the only path that keeps the
+  file's own alpha; it is what lets the checkerboard read as "nothing prints here".
+- "Shirt" is **Garment color** (0.5.2). A checkerboard swatch leads the row, value `none`, persisted
+  as `bth-shirt` = `none`. Visible strings are American spelling; identifiers such as `bthBgColour`
+  were left alone.
+- 0.5.1 had an auto-switch (`bthShirtTooClose`) that flipped the preview to no-shirt when the garment
+  matched the background being removed. 0.5.2 removed it: once the left pane always shows the raw
+  file, it answered nothing and overrode a deliberate garment choice.
 
 ## Resolution: LPI is the detail control, not the dot size (0.5.1)
 

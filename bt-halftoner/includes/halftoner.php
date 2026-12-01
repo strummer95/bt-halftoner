@@ -89,19 +89,19 @@ function bth_shortcode() {
 
 <div class="ht-side">
   <h2>Halftoner</h2>
-  <p class="ht-sub">Fades become solid ink dots that shrink into the shirt. Solid stays solid. The file comes out 100% or 0% opacity only, so nothing prints pink over the white.</p>
+  <p class="ht-sub">Fades become solid ink dots that shrink into the garment. Solid stays solid. The file comes out 100% or 0% opacity only, so nothing prints pink over the white.</p>
 
   <label><input id="bth-bgon" type="checkbox"> Remove background first</label>
   <div class="ht-hint">For art that arrives on a flat background (an AI render on black, a JPG). Nothing to dot until the background is gone.</div>
 
   <div id="bth-bgbox" style="display:none">
-    <label>Background colour</label>
+    <label>Background color</label>
     <div class="ht-row">
       <input id="bth-bgcol" type="color" value="#000000" style="flex:none;width:44px;height:30px;padding:2px">
       <button type="button" id="bth-bgauto" style="flex:none">Auto</button>
       <span class="ht-val" id="bth-bgcolV" style="flex:1"></span>
     </div>
-    <div class="ht-hint">Whichever colour this is becomes transparent; everything else is the ink. On a black-to-white fade, set it to white for black dots, or black for white dots.</div>
+    <div class="ht-hint">Whichever color this is becomes transparent; everything else is the ink. On a black-to-white fade, set it to white for black dots, or black for white dots.</div>
 
     <label>Background tolerance</label>
     <div class="ht-row"><input id="bth-bgtol" type="range" min="0" max="30" step="1" value="4"><span class="ht-val" id="bth-bgtolV"></span></div>
@@ -109,7 +109,7 @@ function bth_shortcode() {
 
     <label>Artwork starts at</label>
     <div class="ht-row"><input id="bth-bgkeep" type="range" min="10" max="95" step="1" value="60"><span class="ht-val" id="bth-bgkeepV"></span></div>
-    <div class="ht-hint" id="bth-bgH">Anything at least this far from the background colour counts as artwork and is left solid. Raise it if a glow is still coming out solid; lower it if your artwork is breaking up into dots.</div>
+    <div class="ht-hint" id="bth-bgH">Anything at least this far from the background color counts as artwork and is left solid. Raise it if a glow is still coming out solid; lower it if your artwork is breaking up into dots.</div>
   </div>
 
   <label>Lines per inch</label>
@@ -162,7 +162,7 @@ function bth_shortcode() {
   <div class="ht-drop" id="bth-drop">Drop transparent PNGs here, or click to choose<input id="bth-pick" type="file" accept="image/png,image/webp,image/*" multiple hidden></div>
   <div class="ht-files" id="bth-files"></div>
   <div class="ht-status" id="bth-status"></div>
-  <div class="ht-shirts"><span class="ht-shl">Shirt</span><span id="bth-swatches"></span><label class="ht-custom" title="Any other colour"><input id="bth-shirt" type="color" value="#111111"><span>Other…</span></label><span class="ht-hint">Preview only, not in the file.</span><span class="ht-hint" id="bth-bgnote" style="flex-basis:100%;margin:0"></span></div>
+  <div class="ht-shirts"><span class="ht-shl">Garment color</span><span id="bth-swatches"></span><label class="ht-custom" title="Any other color"><input id="bth-shirt" type="color" value="#111111"><span>Other…</span></label><span class="ht-hint">Halftoned side only. Preview, not in the file.</span></div>
   <div class="ht-panes">
     <div class="ht-pane"><h3 id="bth-lefth">Original</h3><div class="ht-stage" id="bth-s1"><canvas id="bth-cin"></canvas><canvas class="ht-loupe" id="bth-l1"></canvas></div></div>
     <div class="ht-pane"><h3>Halftoned</h3><div class="ht-stage" id="bth-s2"><canvas id="bth-cout"></canvas><canvas class="ht-loupe" id="bth-l2"></canvas></div></div>
@@ -373,14 +373,16 @@ function bth_shortcode() {
   var SHIRTS = [['Black', '#111111'], ['White', '#ffffff'], ['Heather grey', '#9a9ca3'], ['Charcoal', '#3d3f45'], ['Navy', '#1b265e'],
                 ['Royal', '#1f4fb3'], ['Red', '#b2141e'], ['Maroon', '#5c1a26'], ['Forest', '#1f4a2c'], ['Orange', '#e8641e'],
                 ['Gold', '#f2b51b'], ['Purple', '#4b2a82'], ['Pink', '#e7a1c0'], ['Sand', '#d8c8a8']];
-  /* No shirt: the stage checkerboard shows through wherever the file is
-     transparent. Without it there is no way to see that a background came off
-     against a shirt the same colour as the background - black art on a black
-     shirt looks identical before and after, which is exactly what Dillon hit. */
-  var shirtOff = false, shirtNoted = false;
+  /* The garment color dresses the HALFTONED side only, and so does the
+     background removal. The left pane is the file as it arrived: `it.orig`,
+     on the checkerboard, always. That is what settles "is it removing the
+     background" - the two panes differ by exactly what the tool did.
+     Dillon removed black on a black garment and both sides came back black,
+     because paint() used to composite every pixel onto the garment color. */
+  var shirtOff = false;
   (function () {
     var b = document.createElement('button'); b.type = 'button';
-    b.className = 'ht-sw none'; b.title = 'No shirt - show what is transparent';
+    b.className = 'ht-sw none'; b.title = 'No garment - show what is transparent';
     b.dataset.c = 'none';
     b.addEventListener('click', function () { shirtOff = true; shirtChanged(); });
     el('swatches').appendChild(b);
@@ -584,7 +586,7 @@ function bth_shortcode() {
       d[(y * w + x) * 4 + 3] = Math.round(Math.max(0, 1 - dist / fade) * 255);
     }
     shirtOff = false; el('shirt').value = '#ffffff'; shirtChanged();
-    items.push({ name: 'test-faded-square', w: w, h: h, data: d, dpi: 300 });
+    items.push({ name: 'test-faded-square', w: w, h: h, data: d, orig: d, dpi: 300, noAlpha: false, bgDone: false });
     select(items.length - 1);
   });
 
@@ -608,16 +610,6 @@ function bth_shortcode() {
     it.noAlpha = false;
     it.bgDone = true;
   }
-  /* A removed background composited back onto a shirt of the same colour
-     looks exactly like a background that was never removed. Switch the preview
-     to no shirt the first time that happens, and say why, rather than leave him
-     staring at black on black wondering whether the tool did anything. */
-  function bthShirtHides(c) {
-    if (shirtOff || shirtNoted) return;
-    if (!bthShirtTooClose(el('shirt').value, c)) return;
-    shirtOff = true; shirtNoted = true; shirtChanged();
-    el('bgnote').textContent = 'Preview switched to no shirt: the shirt colour was the colour being removed, so the background looked like it was still there. The checkerboard is what comes off.';
-  }
   var bthAuto = true;
   function bthHexRgb(h) {
     h = String(h).replace('#', '');
@@ -632,7 +624,6 @@ function bth_shortcode() {
   }
   function bthBgChanged() {
     el('bgbox').style.display = el('bgon').checked ? '' : 'none';
-    if (!el('bgon').checked) { shirtNoted = false; el('bgnote').textContent = ''; }
     el('bgtolV').textContent  = el('bgtol').value + '%';
     el('bgkeepV').textContent = el('bgkeep').value + '%';
     try {
@@ -647,7 +638,6 @@ function bth_shortcode() {
       if (items[cur].bgDone) {
         var c = items[cur].bg;
         status('Background removed (it read the background as rgb ' + c[0] + ', ' + c[1] + ', ' + c[2] + ').');
-        bthShirtHides(c);
       }
       run();
     }
@@ -744,13 +734,14 @@ function bth_shortcode() {
   // mode 'dtf': DTF puts white underbase under anything with ink at all, so a
   // see-through pixel fades toward WHITE, not the shirt. That is the pink problem.
   // The halftoned side is all 0 or 255, so either rule draws it exactly.
-  /* Lay the file over the shirt for the preview.
+  /* Lay the file over the garment for the preview.
 
-     `off` is the no-shirt preview, and it is the only path that keeps the
-     file's own alpha. Every other path writes alpha 255, which is why a
-     removed background was invisible on a shirt the colour of the background
-     it removed: black art on a black shirt composites straight back to black,
-     before and after. Pure, so it is tested without a canvas. */
+     `off` keeps the file's own alpha so the stage checkerboard shows through,
+     and it is the only path that does. Every other path writes alpha 255,
+     which is why a removed background was invisible on a garment the color of
+     the background it removed: black art on a black garment composites
+     straight back to black, before and after. The original side always passes
+     off = true for that reason. Pure, so it is tested without a canvas. */
   function bthMix(data, o, mode, off, sr, sg, sb) {
     for (var p = 0; p < o.length; p += 4) {
       var a = data[p + 3] / 255;
@@ -766,21 +757,12 @@ function bth_shortcode() {
     return o;
   }
 
-  /* Would this shirt colour hide the background that just came off? */
-  function bthShirtTooClose(hex, bg) {
-    hex = String(hex).replace('#', '');
-    var d = Math.max(Math.abs(parseInt(hex.slice(0, 2), 16) - bg[0]),
-                     Math.abs(parseInt(hex.slice(2, 4), 16) - bg[1]),
-                     Math.abs(parseInt(hex.slice(4, 6), 16) - bg[2])) / 255;
-    return d <= 0.12;
-  }
-
-  function paint(canvas, stage, w, h, data, fitW, mode) {
+  function paint(canvas, stage, w, h, data, fitW, mode, off) {
     var sh = el('shirt').value;
     var sr = parseInt(sh.slice(1, 3), 16), sg = parseInt(sh.slice(3, 5), 16), sb = parseInt(sh.slice(5, 7), 16);
     var full = document.createElement('canvas'); full.width = w; full.height = h;
     var fg = full.getContext('2d'), img = fg.createImageData(w, h);
-    bthMix(data, img.data, mode, shirtOff, sr, sg, sb);
+    bthMix(data, img.data, mode, off, sr, sg, sb);
     fg.putImageData(img, 0, 0);
     var z = el('zoom').value, f = (fitW || w) / w;
     var scale = (z === 'fit' ? Math.min((stage.clientWidth - 2) / (w * f), (stage.clientHeight - 2) / (h * f), 1) : +z) * f;
@@ -806,6 +788,7 @@ function bth_shortcode() {
     }
     canvas.style.width = dw + 'px'; canvas.style.height = dh + 'px';
     canvas._full = full; // full resolution, for the magnifier
+    canvas._off = off;   // which background the loupe should sit on
   }
 
   /* ---------- magnifier: same spot on both sides, real pixels ---------- */
@@ -829,7 +812,7 @@ function bth_shortcode() {
       lc.width = L * dpr; lc.height = L * dpr;
       var g = lc.getContext('2d');
       g.imageSmoothingEnabled = k < 1; // stretch the original smoothly, show dots crisp
-      if (shirtOff) { g.fillStyle = '#fff'; g.fillRect(0, 0, lc.width, lc.height);
+      if (src._off) { g.fillStyle = '#fff'; g.fillRect(0, 0, lc.width, lc.height);
         g.fillStyle = '#c9ccd4';
         for (var gy = 0; gy < lc.height; gy += 10) for (var gx = 0; gx < lc.width; gx += 10)
           if (((gx / 10) + (gy / 10)) % 2 === 0) g.fillRect(gx, gy, 10, 10);
@@ -851,8 +834,12 @@ function bth_shortcode() {
     var it = items[cur];
     var mode = el('left').value;
     el('lefth').textContent = mode === 'dtf' ? 'Original, as DTF prints it today (white underbase)' : 'Original, as designed';
-    paint(el('cin'), el('s1'), it.w, it.h, it.data, 0, mode);
-    if (it.out) paint(el('cout'), el('s2'), it.out.w, it.out.h, it.out.data, it.w, 'design');
+    /* ORIGINAL is the file and nothing else: `it.orig`, not `it.data`, so
+       neither the background removal nor the garment color touches it, and it
+       is always on the checkerboard. Everything this tool does shows up on the
+       halftoned side, which is what makes a before and after worth looking at. */
+    paint(el('cin'), el('s1'), it.w, it.h, it.orig, 0, mode, true);
+    if (it.out) paint(el('cout'), el('s2'), it.out.w, it.out.h, it.out.data, it.w, 'design', shirtOff);
     else { var c = el('cout'); c.width = c.height = 0; }
   }
   window.addEventListener('resize', function () { if (el('s1').offsetParent) paintBoth(); });
