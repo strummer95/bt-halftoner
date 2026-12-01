@@ -90,6 +90,19 @@ function bth_shortcode() {
   <h2>Halftoner</h2>
   <p class="ht-sub">Fades become solid ink dots that shrink into the shirt. Solid stays solid. The file comes out 100% or 0% opacity only, so nothing prints pink over the white.</p>
 
+  <label><input id="bth-bgon" type="checkbox"> Remove background first</label>
+  <div class="ht-hint">For art that arrives on a flat background (an AI render on black, a JPG). Nothing to dot until the background is gone.</div>
+
+  <div id="bth-bgbox" style="display:none">
+    <label>Background tolerance</label>
+    <div class="ht-row"><input id="bth-bgtol" type="range" min="0" max="30" step="1" value="4"><span class="ht-val" id="bth-bgtolV"></span></div>
+    <div class="ht-hint">Raise it if a haze of the old background is left behind.</div>
+
+    <label>Keep artwork above</label>
+    <div class="ht-row"><input id="bth-bgkeep" type="range" min="10" max="95" step="1" value="60"><span class="ht-val" id="bth-bgkeepV"></span></div>
+    <div class="ht-hint" id="bth-bgH">Anything this far from the background colour is artwork and is left alone. Lower it if a glow is not fading out; raise it if the edges of the art are being eaten.</div>
+  </div>
+
   <label>Lines per inch</label>
   <div class="ht-row"><input id="bth-lpi" type="range" min="8" max="60" step="1" value="15"><span class="ht-val" id="bth-lpiV"></span></div>
   <div class="ht-hint" id="bth-lpiH">Lower = bigger, further-apart dots.</div>
@@ -358,6 +371,105 @@ function bth_shortcode() {
     var g = c.getContext('2d'); g.drawImage(bmp, 0, 0);
     return { w: bmp.width, h: bmp.height, data: g.getImageData(0, 0, bmp.width, bmp.height).data };
   }
+  /* ---------- background removal ----------
+     The halftoner only dots what is already partly transparent, so a design
+     that arrives on a flat background (an AI render on black, a JPG) has
+     nothing to dot. This turns that background into real transparency first.
+
+     Keying out "all black" is wrong here: the art itself contains black -
+     outlines, shadows, the dark side of an object - and a glow fades THROUGH
+     the background colour at its edge. So:
+
+     1. The background colour is read from the border ring, not assumed.
+     2. The fill starts at the border and only walks pixels close to that
+        colour, so black that is enclosed by artwork is never reached and
+        stays solid. That is what keeps the inside of a letter black.
+     3. Between `tol` and `tol+soft` the pixel is part background, part art,
+        and its alpha is where it sits in that band. A hard threshold would
+        leave a dark fringe around every glow.
+     4. Then it is UN-COMPOSITED. A glow pixel on black is
+        colour x a + black x (1-a), so what is in the file is already darkened
+        by the background. Lifting the alpha without undoing that leaves a
+        muddy, dark glow which then halftones into dark dots. Recovering
+        (obs - bg*(1-a)) / a is what makes a blue glow come out blue.      */
+  function bthBgColour(d, w, h) {
+    // Median of the border ring. A mean is dragged by a bright element that
+    // runs off the edge; a median is not.
+    var rs = [], gs = [], bs = [], x, y, i;
+    function take(x, y) { i = (y * w + x) * 4; rs.push(d[i]); gs.push(d[i + 1]); bs.push(d[i + 2]); }
+    for (x = 0; x < w; x++) { take(x, 0); take(x, h - 1); }
+    for (y = 1; y < h - 1; y++) { take(0, y); take(w - 1, y); }
+    function med(a) { a.sort(function (p, q) { return p - q; }); return a[a.length >> 1]; }
+    return [med(rs), med(gs), med(bs)];
+  }
+
+  // How far a pixel is from the background, 0..1, as the LARGEST of the three
+  // channel differences rather than the Euclidean distance between them.
+  //
+  // That choice is the whole reason glows come out right. A blue glow at half
+  // strength over black is [0,0,128]: Euclidean distance calls that 0.29 of
+  // the way to white-ish, so the alpha comes out far too high, and dividing by
+  // a too-high alpha leaves the colour dark - a muddy glow that halftones into
+  // muddy dots. The largest channel reads it as 0.50, which is what it
+  // actually is, and the recovered colour is full-strength blue.
+  function bthDiff(d, i, bg) {
+    var r = Math.abs(d[i] - bg[0]), g = Math.abs(d[i + 1] - bg[1]), b = Math.abs(d[i + 2] - bg[2]);
+    return Math.max(r, g, b) / 255;
+  }
+
+  /* `tol` and `keep` are gates, not a ramp - they decide WHICH pixels are
+     background, and the alpha is then the measured coverage itself.
+       below tol   nothing but background        -> clear
+       above keep  definitely artwork            -> untouched, and the fill
+                                                    stops here, which is what
+                                                    protects black enclosed by
+                                                    artwork
+       between     background showing through    -> alpha = how far from the
+                                                    background it actually is
+     Ramping the alpha between the two gates instead was the first attempt and
+     it came out wrong twice over: it compressed a half-strength glow into a
+     three-quarter alpha, so un-compositing by it left the colour dark, and a
+     gate loose enough to reach the glow also walked through solid artwork and
+     emptied the black inside it. */
+  function bthRemoveBg(src, w, h, tol, keep) {
+    var d = new Uint8ClampedArray(src);          // never edit the original
+    var bg = bthBgColour(d, w, h);
+    var n = w * h;
+    var seen = new Uint8Array(n), stack = new Int32Array(n), sp = 0, k, i, x, y;
+    if (keep <= tol) keep = tol + 0.01;
+
+    function push(k) {
+      if (seen[k]) return;
+      if (bthDiff(d, k * 4, bg) >= keep) return;   // artwork: stop here
+      seen[k] = 1; stack[sp++] = k;
+    }
+    for (x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
+    for (y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
+
+    while (sp > 0) {
+      k = stack[--sp]; x = k % w; y = (k / w) | 0;
+      if (x > 0)     push(k - 1);
+      if (x < w - 1) push(k + 1);
+      if (y > 0)     push(k - w);
+      if (y < h - 1) push(k + w);
+    }
+
+    for (k = 0; k < n; k++) {
+      if (!seen[k]) continue;                    // untouched artwork stays as it is
+      i = k * 4;
+      var a = bthDiff(d, i, bg);
+      if (a <= tol) { d[i + 3] = 0; continue; }
+      if (a > 1) a = 1;
+      // Un-composite. What is in the file is the art already mixed with the
+      // background; lifting the alpha without undoing that mix leaves it dark.
+      d[i]     = (d[i]     - bg[0] * (1 - a)) / a;
+      d[i + 1] = (d[i + 1] - bg[1] * (1 - a)) / a;
+      d[i + 2] = (d[i + 2] - bg[2] * (1 - a)) / a;
+      d[i + 3] = Math.round(a * 255);
+    }
+    return { data: d, bg: bg };
+  }
+
   async function addFiles(list) {
     var added = 0;
     for (var i = 0; i < list.length; i++) {
@@ -368,7 +480,10 @@ function bth_shortcode() {
         var buf = await f.arrayBuffer(), img = await decode(f, buf);
         var hasAlpha = false;
         for (var p = 3; p < img.data.length; p += 4) if (img.data[p] < 255) { hasAlpha = true; break; }
-        items.push({ name: f.name.replace(/\.[^.]+$/, ''), w: img.w, h: img.h, data: img.data, dpi: readPngDpi(new Uint8Array(buf)), noAlpha: !hasAlpha });
+        // `orig` is the file as decoded. Background removal always works from
+        // it, so moving a slider re-reads the original rather than eating away
+        // at an image that has already had a pass taken out of it.
+        items.push({ name: f.name.replace(/\.[^.]+$/, ''), w: img.w, h: img.h, data: img.data, orig: img.data, dpi: readPngDpi(new Uint8Array(buf)), noAlpha: !hasAlpha, bgDone: false });
         added++;
       } catch (e) { status('Could not open ' + f.name + ': ' + (e.message || e)); }
     }
@@ -428,8 +543,61 @@ function bth_shortcode() {
     select(items.length - 1);
   });
 
+  /* Re-derive the working pixels for one item from its untouched original. */
+  function bthApplyBg(it) {
+    if (!it) return;
+    if (!el('bgon').checked) {
+      it.data = it.orig;
+      it.noAlpha = !bthAnyAlpha(it.orig);
+      it.bgDone = false;
+      return;
+    }
+    var tol  = (+el('bgtol').value) / 100;
+    var keep = (+el('bgkeep').value) / 100;
+    var r = bthRemoveBg(it.orig, it.w, it.h, tol, keep);
+    it.data = r.data;
+    it.bg = r.bg;
+    it.noAlpha = false;
+    it.bgDone = true;
+  }
+  function bthAnyAlpha(d) {
+    for (var p = 3; p < d.length; p += 4) if (d[p] < 255) return true;
+    return false;
+  }
+  function bthBgChanged() {
+    el('bgbox').style.display = el('bgon').checked ? '' : 'none';
+    el('bgtolV').textContent  = el('bgtol').value + '%';
+    el('bgkeepV').textContent = el('bgkeep').value + '%';
+    try {
+      localStorage.setItem('bth-bgon',   el('bgon').checked ? '1' : '0');
+      localStorage.setItem('bth-bgtol',  el('bgtol').value);
+      localStorage.setItem('bth-bgkeep', el('bgkeep').value);
+    } catch (e) {}
+    if (cur >= 0) {
+      bthApplyBg(items[cur]);
+      if (items[cur].bgDone) {
+        var c = items[cur].bg;
+        status('Background removed (it read the background as rgb ' + c[0] + ', ' + c[1] + ', ' + c[2] + ').');
+      }
+      run();
+    }
+  }
+  try {
+    if (localStorage.getItem('bth-bgon') === '1') el('bgon').checked = true;
+    var _t = localStorage.getItem('bth-bgtol');  if (_t !== null) el('bgtol').value  = _t;
+    var _k = localStorage.getItem('bth-bgkeep'); if (_k !== null) el('bgkeep').value = _k;
+  } catch (e) {}
+  el('bgon').addEventListener('change', bthBgChanged);
+  ['bgtol', 'bgkeep'].forEach(function (id) {
+    el(id).addEventListener('input', function () {
+      el(id + 'V').textContent = el(id).value + '%';
+      clearTimeout(timer); timer = setTimeout(bthBgChanged, 160);   // one pass per pause, not per pixel of drag
+    });
+  });
+
   function select(i) {
     cur = i;
+    bthApplyBg(items[i]);
     if (items[i].dpi) el('dpi').value = items[i].dpi;
     chips(); schedule();
   }
