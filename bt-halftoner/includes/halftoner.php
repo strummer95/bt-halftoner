@@ -79,6 +79,7 @@ function bth_shortcode() {
 #bth-halftoner .ht-shl{font-family:Oswald,sans-serif;font-size:13px;text-transform:uppercase;letter-spacing:.4px;color:var(--ht-navy);margin-right:2px}
 #bth-halftoner .ht-sw{width:26px;height:26px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px var(--ht-line);cursor:pointer;display:inline-block;vertical-align:middle;margin-right:4px;padding:0}
 #bth-halftoner .ht-sw.on{box-shadow:0 0 0 2px var(--ht-pink)}
+#bth-halftoner .ht-sw.none{background-color:#fff;background-image:linear-gradient(45deg,#c9ccd4 25%,transparent 25%,transparent 75%,#c9ccd4 75%),linear-gradient(45deg,#c9ccd4 25%,transparent 25%,transparent 75%,#c9ccd4 75%);background-size:10px 10px;background-position:0 0,5px 5px}
 #bth-halftoner .ht-custom{display:inline-flex;align-items:center;gap:4px;margin:0 6px 0 0;font-family:inherit;font-size:13px;text-transform:none;letter-spacing:0;color:var(--ht-mute);cursor:pointer}
 #bth-halftoner .ht-custom input{width:26px;height:26px;border:0;padding:0;background:none;cursor:pointer}
 #bth-halftoner .ht-loupe{position:absolute;width:240px;height:240px;border-radius:50%;border:3px solid var(--ht-pink);box-shadow:0 4px 16px rgba(0,0,0,.35);pointer-events:none;display:none;z-index:5}
@@ -127,6 +128,9 @@ function bth_shortcode() {
   <div class="ht-hint">Holes between dots smaller than this fill in, so those spots print solid instead.</div>
   <div class="ht-hint" style="margin-top:4px">Not sure? Print the <a href="#" id="bth-sheet">dot test sheet</a> and use the smallest dot and hole that came out clean.</div>
 
+  <button type="button" id="bth-reset" style="width:100%;margin-top:10px">Reset to recommended</button>
+  <div class="ht-hint" id="bth-resetH">0.8 mm dots, 0.6 mm gaps, 15 lines per inch &mdash; the numbers from the shop's own press test.</div>
+
   <label>Solid above</label>
   <div class="ht-row"><input id="bth-solid" type="range" min="70" max="100" step="1" value="97"><span class="ht-val" id="bth-solidV"></span></div>
   <div class="ht-hint">At least this opaque prints as solid ink.</div>
@@ -158,7 +162,7 @@ function bth_shortcode() {
   <div class="ht-drop" id="bth-drop">Drop transparent PNGs here, or click to choose<input id="bth-pick" type="file" accept="image/png,image/webp,image/*" multiple hidden></div>
   <div class="ht-files" id="bth-files"></div>
   <div class="ht-status" id="bth-status"></div>
-  <div class="ht-shirts"><span class="ht-shl">Shirt</span><span id="bth-swatches"></span><label class="ht-custom" title="Any other colour"><input id="bth-shirt" type="color" value="#111111"><span>Other…</span></label><span class="ht-hint">Preview only, not in the file.</span></div>
+  <div class="ht-shirts"><span class="ht-shl">Shirt</span><span id="bth-swatches"></span><label class="ht-custom" title="Any other colour"><input id="bth-shirt" type="color" value="#111111"><span>Other…</span></label><span class="ht-hint">Preview only, not in the file.</span><span class="ht-hint" id="bth-bgnote" style="flex-basis:100%;margin:0"></span></div>
   <div class="ht-panes">
     <div class="ht-pane"><h3 id="bth-lefth">Original</h3><div class="ht-stage" id="bth-s1"><canvas id="bth-cin"></canvas><canvas class="ht-loupe" id="bth-l1"></canvas></div></div>
     <div class="ht-pane"><h3>Halftoned</h3><div class="ht-stage" id="bth-s2"><canvas id="bth-cout"></canvas><canvas class="ht-loupe" id="bth-l2"></canvas></div></div>
@@ -307,6 +311,32 @@ function bth_shortcode() {
 
   /* ---------- state + settings ---------- */
   var items = [], cur = -1, busyLabel = '', timer = null, runSeq = 0;
+  /* The recommended settings, in one place so the button and the controls
+     cannot drift apart. The three that matter came from pressing the dot test
+     sheet: nothing under 0.8 mm held at actual size, holes under 0.6 mm
+     plugged, and 15 LPI is what gives an 0.8 mm dot room to grow (at 25 LPI it
+     already covers half its cell before it has started). */
+  var BTH_DEFAULTS = { lpi: '15', angle: '22.5', min: '0.8', gap: '0.6', solid: '97',
+                       dpi: '300', scale: '2', bgtol: '4', bgkeep: '60' };
+
+  function bthReset() {
+    Object.keys(BTH_DEFAULTS).forEach(function (id) {
+      var e = el(id); if (e) e.value = BTH_DEFAULTS[id];
+      try { localStorage.removeItem('bth-' + id); } catch (e2) {}
+    });
+    el('bgon').checked = false;
+    el('bgcol').value = '#000000';
+    bthAuto = true;
+    try {
+      localStorage.removeItem('bth-bgon');
+      localStorage.removeItem('bth-bgauto');
+      localStorage.removeItem('bth-bgcol');
+    } catch (e) {}
+    labels();
+    bthBgChanged();          // redraws the background box, re-derives, re-runs
+    status('Settings back to the recommended ones: 0.8 mm dots, 0.6 mm gaps, 15 LPI.');
+  }
+
   function S() {
     return { lpi: +el('lpi').value, angle: +el('angle').value, minDotMm: +el('min').value, minGapMm: +el('gap').value,
              solid: +el('solid').value / 100, dpi: +el('dpi').value || 300, scale: +el('scale').value };
@@ -343,20 +373,36 @@ function bth_shortcode() {
   var SHIRTS = [['Black', '#111111'], ['White', '#ffffff'], ['Heather grey', '#9a9ca3'], ['Charcoal', '#3d3f45'], ['Navy', '#1b265e'],
                 ['Royal', '#1f4fb3'], ['Red', '#b2141e'], ['Maroon', '#5c1a26'], ['Forest', '#1f4a2c'], ['Orange', '#e8641e'],
                 ['Gold', '#f2b51b'], ['Purple', '#4b2a82'], ['Pink', '#e7a1c0'], ['Sand', '#d8c8a8']];
+  /* No shirt: the stage checkerboard shows through wherever the file is
+     transparent. Without it there is no way to see that a background came off
+     against a shirt the same colour as the background - black art on a black
+     shirt looks identical before and after, which is exactly what Dillon hit. */
+  var shirtOff = false, shirtNoted = false;
+  (function () {
+    var b = document.createElement('button'); b.type = 'button';
+    b.className = 'ht-sw none'; b.title = 'No shirt - show what is transparent';
+    b.dataset.c = 'none';
+    b.addEventListener('click', function () { shirtOff = true; shirtChanged(); });
+    el('swatches').appendChild(b);
+  })();
   SHIRTS.forEach(function (sw) {
     var b = document.createElement('button'); b.type = 'button'; b.className = 'ht-sw'; b.title = sw[0];
     b.style.background = sw[1]; b.dataset.c = sw[1];
-    b.addEventListener('click', function () { el('shirt').value = sw[1]; shirtChanged(); });
+    b.addEventListener('click', function () { shirtOff = false; el('shirt').value = sw[1]; shirtChanged(); });
     el('swatches').appendChild(b);
   });
   function shirtChanged() {
-    var v = el('shirt').value.toLowerCase();
+    var v = shirtOff ? 'none' : el('shirt').value.toLowerCase();
     el('swatches').querySelectorAll('.ht-sw').forEach(function (b) { b.classList.toggle('on', b.dataset.c === v); });
     try { localStorage.setItem('bth-shirt', v); } catch (e) {}
     paintBoth();
   }
-  try { var saved = localStorage.getItem('bth-shirt'); if (saved) el('shirt').value = saved; } catch (e) {}
-  el('shirt').addEventListener('input', shirtChanged);
+  try {
+    var saved = localStorage.getItem('bth-shirt');
+    if (saved === 'none') shirtOff = true;
+    else if (saved) el('shirt').value = saved;
+  } catch (e) {}
+  el('shirt').addEventListener('input', function () { shirtOff = false; shirtChanged(); });
   shirtChanged();
   el('zoom').addEventListener('change', paintBoth);
   el('left').addEventListener('change', paintBoth);
@@ -537,7 +583,7 @@ function bth_shortcode() {
       var dist = Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(x0 - y, 0, y - x1));
       d[(y * w + x) * 4 + 3] = Math.round(Math.max(0, 1 - dist / fade) * 255);
     }
-    el('shirt').value = '#ffffff'; shirtChanged();
+    shirtOff = false; el('shirt').value = '#ffffff'; shirtChanged();
     items.push({ name: 'test-faded-square', w: w, h: h, data: d, dpi: 300 });
     select(items.length - 1);
   });
@@ -562,6 +608,16 @@ function bth_shortcode() {
     it.noAlpha = false;
     it.bgDone = true;
   }
+  /* A removed background composited back onto a shirt of the same colour
+     looks exactly like a background that was never removed. Switch the preview
+     to no shirt the first time that happens, and say why, rather than leave him
+     staring at black on black wondering whether the tool did anything. */
+  function bthShirtHides(c) {
+    if (shirtOff || shirtNoted) return;
+    if (!bthShirtTooClose(el('shirt').value, c)) return;
+    shirtOff = true; shirtNoted = true; shirtChanged();
+    el('bgnote').textContent = 'Preview switched to no shirt: the shirt colour was the colour being removed, so the background looked like it was still there. The checkerboard is what comes off.';
+  }
   var bthAuto = true;
   function bthHexRgb(h) {
     h = String(h).replace('#', '');
@@ -576,6 +632,7 @@ function bth_shortcode() {
   }
   function bthBgChanged() {
     el('bgbox').style.display = el('bgon').checked ? '' : 'none';
+    if (!el('bgon').checked) { shirtNoted = false; el('bgnote').textContent = ''; }
     el('bgtolV').textContent  = el('bgtol').value + '%';
     el('bgkeepV').textContent = el('bgkeep').value + '%';
     try {
@@ -590,6 +647,7 @@ function bth_shortcode() {
       if (items[cur].bgDone) {
         var c = items[cur].bg;
         status('Background removed (it read the background as rgb ' + c[0] + ', ' + c[1] + ', ' + c[2] + ').');
+        bthShirtHides(c);
       }
       run();
     }
@@ -602,6 +660,7 @@ function bth_shortcode() {
   el('bgon').addEventListener('change', bthBgChanged);
   el('bgcol').addEventListener('input', function () { bthAuto = false; bthBgChanged(); });
   el('bgauto').addEventListener('click', function () { bthAuto = true; bthBgChanged(); });
+  el('reset').addEventListener('click', bthReset);
   try {
     if (localStorage.getItem('bth-bgauto') === '0') {
       bthAuto = false;
@@ -657,9 +716,25 @@ function bth_shortcode() {
     report(it, s, performance.now() - t);
     paintBoth();
   }
+  /* The finest detail a halftone can hold is one cell. Nothing about dot size
+     changes that - the smallest dot sets where dots stop shrinking and start
+     thinning out, and ink coverage still tracks opacity either way, which is
+     why moving it looks like almost nothing happened. Lines per inch is the
+     detail control, so say outright how fine the grid is and how that compares
+     to the file, instead of leaving it to be guessed from a slider. */
+  function bthGrid(it, s) {
+    var pitchMm = 25.4 / s.lpi, inches = it.w / s.dpi;
+    var cells = Math.round(inches * s.lpi);
+    var t = ' · grid ' + pitchMm.toFixed(2) + ' mm cells, ' + cells + ' across the art';
+    var filePx = it.w / cells;                       // file pixels per cell
+    if (filePx > 1) t += ' (' + filePx.toFixed(0) + ' file px per cell: detail finer than that cannot survive)';
+    return t;
+  }
+
   function report(it, s, ms) {
     var t = (it.w / s.dpi).toFixed(2) + '″ × ' + (it.h / s.dpi).toFixed(2) + '″ · output ' + it.out.w + '×' + it.out.h + 'px @ ' + (s.dpi * s.scale) + ' DPI';
     t += ' · dots ' + s.minDotMm.toFixed(2) + ' mm and up, gaps ' + s.minGapMm.toFixed(2) + ' mm and up';
+    t += bthGrid(it, s);
     if (ms) t += ' · ' + (ms / 1000).toFixed(1) + 's';
     if (it.noAlpha) t += ' · This image has no transparency, so there is nothing to dot. Use a transparent PNG.';
     status(t);
@@ -669,16 +744,43 @@ function bth_shortcode() {
   // mode 'dtf': DTF puts white underbase under anything with ink at all, so a
   // see-through pixel fades toward WHITE, not the shirt. That is the pink problem.
   // The halftoned side is all 0 or 255, so either rule draws it exactly.
+  /* Lay the file over the shirt for the preview.
+
+     `off` is the no-shirt preview, and it is the only path that keeps the
+     file's own alpha. Every other path writes alpha 255, which is why a
+     removed background was invisible on a shirt the colour of the background
+     it removed: black art on a black shirt composites straight back to black,
+     before and after. Pure, so it is tested without a canvas. */
+  function bthMix(data, o, mode, off, sr, sg, sb) {
+    for (var p = 0; p < o.length; p += 4) {
+      var a = data[p + 3] / 255;
+      if (off) {
+        if (mode === 'dtf' && a >= 0.02) { o[p] = o[p + 1] = o[p + 2] = o[p + 3] = 255; continue; }
+        o[p] = data[p]; o[p + 1] = data[p + 1]; o[p + 2] = data[p + 2]; o[p + 3] = data[p + 3];
+        continue;
+      }
+      var br = sr, bg = sg, bb = sb;
+      if (mode === 'dtf' && a >= 0.02) { br = bg = bb = 255; }
+      o[p] = data[p] * a + br * (1 - a); o[p + 1] = data[p + 1] * a + bg * (1 - a); o[p + 2] = data[p + 2] * a + bb * (1 - a); o[p + 3] = 255;
+    }
+    return o;
+  }
+
+  /* Would this shirt colour hide the background that just came off? */
+  function bthShirtTooClose(hex, bg) {
+    hex = String(hex).replace('#', '');
+    var d = Math.max(Math.abs(parseInt(hex.slice(0, 2), 16) - bg[0]),
+                     Math.abs(parseInt(hex.slice(2, 4), 16) - bg[1]),
+                     Math.abs(parseInt(hex.slice(4, 6), 16) - bg[2])) / 255;
+    return d <= 0.12;
+  }
+
   function paint(canvas, stage, w, h, data, fitW, mode) {
     var sh = el('shirt').value;
     var sr = parseInt(sh.slice(1, 3), 16), sg = parseInt(sh.slice(3, 5), 16), sb = parseInt(sh.slice(5, 7), 16);
     var full = document.createElement('canvas'); full.width = w; full.height = h;
-    var fg = full.getContext('2d'), img = fg.createImageData(w, h), o = img.data;
-    for (var p = 0; p < o.length; p += 4) {
-      var a = data[p + 3] / 255, br = sr, bg = sg, bb = sb;
-      if (mode === 'dtf' && a >= 0.02) { br = bg = bb = 255; }
-      o[p] = data[p] * a + br * (1 - a); o[p + 1] = data[p + 1] * a + bg * (1 - a); o[p + 2] = data[p + 2] * a + bb * (1 - a); o[p + 3] = 255;
-    }
+    var fg = full.getContext('2d'), img = fg.createImageData(w, h);
+    bthMix(data, img.data, mode, shirtOff, sr, sg, sb);
     fg.putImageData(img, 0, 0);
     var z = el('zoom').value, f = (fitW || w) / w;
     var scale = (z === 'fit' ? Math.min((stage.clientWidth - 2) / (w * f), (stage.clientHeight - 2) / (h * f), 1) : +z) * f;
@@ -727,7 +829,11 @@ function bth_shortcode() {
       lc.width = L * dpr; lc.height = L * dpr;
       var g = lc.getContext('2d');
       g.imageSmoothingEnabled = k < 1; // stretch the original smoothly, show dots crisp
-      g.fillStyle = el('shirt').value; g.fillRect(0, 0, lc.width, lc.height);
+      if (shirtOff) { g.fillStyle = '#fff'; g.fillRect(0, 0, lc.width, lc.height);
+        g.fillStyle = '#c9ccd4';
+        for (var gy = 0; gy < lc.height; gy += 10) for (var gx = 0; gx < lc.width; gx += 10)
+          if (((gx / 10) + (gy / 10)) % 2 === 0) g.fillRect(gx, gy, 10, 10);
+      } else { g.fillStyle = el('shirt').value; g.fillRect(0, 0, lc.width, lc.height); }
       g.drawImage(full, fx * full.width - span / 2, fy * full.height - span / 2, span, span, 0, 0, lc.width, lc.height);
       var sr = src.getBoundingClientRect(), str = st.getBoundingClientRect();
       lc.style.left = (sr.left - str.left + st.scrollLeft + fx * sr.width - L / 2) + 'px';

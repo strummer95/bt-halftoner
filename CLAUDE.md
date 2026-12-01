@@ -6,7 +6,7 @@ shortcode exists (BT Portal 0.60.0+, same pattern as the Quote tab and BT Quote)
 
 - Site: boomerts.com (AWS Lightsail Bitnami WordPress, NOT IONOS; Boomer T's is a separate company
   from Duck and Rabbit Co.)
-- Current version: **0.2.2**. Constant `BTH_VERSION`, prefix `bth_`, element ids `bth-`.
+- Current version: **0.5.1**. Constant `BTH_VERSION`, prefix `bth_`, element ids `bth-`.
 - Repo: `strummer95/bt-halftoner` (must stay **public**: the updater reads `manifest.json` through
   `api.github.com` without a token).
 
@@ -83,6 +83,67 @@ with `edit_posts` (`bth_user_can_use()`).
   by default), so the faint end is light grey ink. That is in the file, not a bug here; the fix is
   the stop colour in Illustrator.
 - Only transparency is dotted. An image with no alpha (JPG) is left solid and the status line says so.
+
+## Background removal (0.3.0 to 0.5.0)
+
+For art that arrives on a flat background - an AI render on black, a JPG - there is nothing to dot
+until the background is gone. `bthRemoveBg()` in `halftoner.php`, tested by `tests/remove-bg.test.js`.
+
+- **Remove a background colour means remove all of it.** 0.3.0 only cleared background reachable from
+  the border, to protect art whose enclosed dark is an outline; the counters of a B and a D stayed
+  black and Dillon said flatly that was not acceptable. The connectivity rule and its toggle are gone
+  and are not coming back.
+- **Two gates, not a ramp.** At or below Background tolerance a pixel is background and is cleared;
+  at or above Artwork starts at it is artwork and is left untouched; between the two its alpha IS the
+  measured distance from the background colour. A single gate loose enough to reach a glow also walks
+  through solid artwork and empties it.
+- **Distance is max-channel, not Euclidean.** Euclidean under-estimates alpha and recovered a glow
+  only to 153 of 220.
+- Then it is **un-composited** (`C_true = (C_obs - C_bg*(1-a)) / a`). A glow is the art already mixed
+  with the background, so lifting the alpha without undoing that mix leaves a muddy glow.
+- **Artwork starts at is the control that matters on busy art, and it works downward:** LOWER it to
+  keep more solid. At 60% every dark and mid tone on a black background falls in the ramp and is
+  turned into faint near-transparent ink, which then dots away to nothing - that is what ate the
+  feather detail in the doves on the church design. The hint said the opposite in 0.3.x; it was
+  corrected, and the slider was renamed from a threshold to "Artwork starts at" for the same reason.
+- Items keep `orig`, the pristine decoded pixels, so every pass re-reads the original rather than
+  compounding.
+
+## The shirt preview can hide the work (0.5.1)
+
+`paint()` composites every pixel onto the shirt colour and writes alpha 255. Remove a black
+background while the shirt swatch is black and the cleared pixels are repainted black: the two panes
+are identical and the tool looks broken. Dillon reported exactly this.
+
+- `bthMix()` is pure and tested (`tests/shirt-preview.test.js`). The no-shirt path is the only one
+  that keeps the file's own alpha, so the stage checkerboard shows through.
+- First swatch in the shirt row is a checkerboard, value `none`, persisted as `bth-shirt` = `none`.
+- `bthShirtTooClose()`: when the shirt is within 12% (max-channel) of the background being removed,
+  the preview switches to no shirt once and `#bth-bgnote` says why. Once per turn-on, so picking a
+  black shirt deliberately is never fought.
+
+## Resolution: LPI is the detail control, not the dot size (0.5.1)
+
+Dillon: changing the smallest dot from one end to the other "barely changes the doves' wings".
+Measured against the real engine at his settings (12 LPI, 192 DPI input):
+
+| opacity | 0.20 mm min: ink / widest dot | 2.00 mm min: ink / widest dot |
+|---|---|---|
+| 10% | 10.0% / 0.79 mm | 12.2% / 2.05 mm |
+| 25% | 24.5% / 1.26 mm | 28.1% / 2.05 mm |
+| 50% | 48.9% / 1.72 mm | 51.2% / 2.05 mm |
+| 75% | 72.7% / 3.84 mm | 73.1% / 3.84 mm |
+
+The dots really do change size; **ink coverage barely moves, because coverage tracks opacity by
+design**, and above 50% the two are identical. That is why the slider looks inert. It sets where dots
+stop shrinking and start thinning out - nothing else.
+
+Detail is bounded by the cell: at 12 LPI the cell is 2.12 mm and a 1.4" dove is 17 cells wide, so
+feather detail cannot survive at any dot size. 40 LPI gives 56 cells, but the cell is then 0.64 mm,
+smaller than the 0.8 mm minimum dot, so every cell goes solid. **That tension is real and physical**,
+and the two ways out are to leave fine detail solid (lower Artwork starts at) or to print bigger.
+`bthGrid()` puts the cell size and the cell count in the status line so it is visible rather than
+guessed. Do not "fix" the slider; it is not broken.
 
 ## Working notes
 
