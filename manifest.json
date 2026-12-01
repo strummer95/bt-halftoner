@@ -1,12 +1,20 @@
 {
   "name": "BT Halftoner",
   "slug": "bt-halftoner",
-  "version": "0.5.2",
-  "download_url": "https://raw.githubusercontent.com/strummer95/bt-halftoner/main/bt-halftoner-0.5.2.zip",
+  "version": "0.5.3",
+  "download_url": "https://raw.githubusercontent.com/strummer95/bt-halftoner/main/bt-halftoner-0.5.3.zip",
   "homepage": "https://boomerts.com",
   "tested": "6.7",
   "requires": "5.8",
   "changelog": [
+    {
+      "version": "0.5.3",
+      "date": "2026-12-01",
+      "notes": [
+        "Remove background now actually reaches the halftoned side. The halftoned result is held onto so moving a slider back and forth does not redo the work, but what it was held under only described the dot settings, not the picture. Ticking Remove background changes the picture and not the dot settings, so the old result was handed back and the background stayed put.",
+        "This also affected the file you download, which was held under the same thing, so a saved PNG could have had the background still in it. Check any file saved with Remove background on before today."
+      ]
+    },
     {
       "version": "0.5.2",
       "date": "2026-12-01",

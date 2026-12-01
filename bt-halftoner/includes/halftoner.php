@@ -597,6 +597,7 @@ function bth_shortcode() {
       it.data = it.orig;
       it.noAlpha = !bthAnyAlpha(it.orig);
       it.bgDone = false;
+      it.srcKey = 'raw';
       return;
     }
     var tol  = (+el('bgtol').value) / 100;
@@ -609,6 +610,20 @@ function bth_shortcode() {
     el('bgcolV').textContent = bthAuto ? 'read from the edges' : 'set by you';
     it.noAlpha = false;
     it.bgDone = true;
+    it.srcKey = bthSrcKey();
+  }
+
+  /* What produced it.data. The halftone is cached, and the cache key was built
+     from the halftone settings alone - so turning background removal on, or
+     moving either of its sliders, left the key unchanged and the stale result
+     from the pre-removal pixels was reused. On screen the background simply did
+     not come off, and exportItem() shares the key, so a downloaded PNG could
+     have carried the background with it. The key has to describe the PIXELS the
+     halftone was run on, not just the settings it was run with. */
+  function bthSrcKey() {
+    if (!el('bgon').checked) return 'raw';
+    return 'bg:' + el('bgtol').value + ':' + el('bgkeep').value + ':' +
+           (bthAuto ? 'auto' : el('bgcol').value);
   }
   var bthAuto = true;
   function bthHexRgb(h) {
@@ -695,7 +710,7 @@ function bth_shortcode() {
   function schedule() { clearTimeout(timer); timer = setTimeout(run, 150); }
   async function run() {
     if (cur < 0) return;
-    var it = items[cur], s = S(), key = JSON.stringify(s), mine = ++runSeq;
+    var it = items[cur], s = S(), key = (it.srcKey || 'raw') + '|' + JSON.stringify(s), mine = ++runSeq;
     paintBoth(); // original shows straight away
     if (it.out && it.outKey === key) { report(it, s); return; }
     busyLabel = 'Halftoning…'; status(busyLabel);
@@ -849,7 +864,7 @@ function bth_shortcode() {
 
   /* ---------- export ---------- */
   async function exportItem(it) {
-    var s = S(), key = JSON.stringify(s);
+    var s = S(), key = (it.srcKey || 'raw') + '|' + JSON.stringify(s);
     if (!it.out || it.outKey !== key) { busyLabel = 'Halftoning ' + it.name + '…'; it.out = await runHalftone(it, s); it.outKey = key; busyLabel = ''; }
     var c = document.createElement('canvas'); c.width = it.out.w; c.height = it.out.h;
     c.getContext('2d').putImageData(new ImageData(it.out.data, it.out.w, it.out.h), 0, 0);

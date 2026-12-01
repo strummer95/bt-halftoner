@@ -6,7 +6,7 @@ shortcode exists (BT Portal 0.60.0+, same pattern as the Quote tab and BT Quote)
 
 - Site: boomerts.com (AWS Lightsail Bitnami WordPress, NOT IONOS; Boomer T's is a separate company
   from Duck and Rabbit Co.)
-- Current version: **0.5.2**. Constant `BTH_VERSION`, prefix `bth_`, element ids `bth-`.
+- Current version: **0.5.3**. Constant `BTH_VERSION`, prefix `bth_`, element ids `bth-`.
 - Repo: `strummer95/bt-halftoner` (must stay **public**: the updater reads `manifest.json` through
   `api.github.com` without a token).
 
@@ -153,6 +153,23 @@ smaller than the 0.8 mm minimum dot, so every cell goes solid. **That tension is
 and the two ways out are to leave fine detail solid (lower Artwork starts at) or to print bigger.
 `bthGrid()` puts the cell size and the cell count in the status line so it is visible rather than
 guessed. Do not "fix" the slider; it is not broken.
+
+## The halftone cache must key on the pixels, not the settings (0.5.3)
+
+`run()` and `exportItem()` both skip the work when `it.outKey` still matches. That key was
+`JSON.stringify(S())` - the **halftone** settings alone. Background removal changes `it.data`, not
+`S()`, so ticking Remove background left the key unchanged and the cached result built from the
+pre-removal pixels was handed straight back: the background did not come off the halftoned side, and
+a downloaded PNG could carry it too.
+
+- `bthApplyBg()` stamps `it.srcKey` on **both** paths (`'raw'`, or `bthSrcKey()` =
+  `bg:<tol>:<keep>:<auto|#hex>`), and both cache sites key on `it.srcKey + '|' + JSON.stringify(s)`.
+- **Any new way of deriving `it.data` has to extend `bthSrcKey()`**, or it inherits this bug.
+- It hid from 0.3.0 to 0.5.1 because the ORIGINAL pane drew `it.data`: something visibly changed when
+  the box was ticked, just not the side that mattered. Making the original pane the raw file (0.5.2)
+  is what exposed it, which from Dillon's seat looked like the tool getting worse, not better.
+- `tests/stale-output.test.js` runs the real engine over both key formulas and asserts the old one
+  reuses a stale result while the new one does not. A static check alone would not have caught this.
 
 ## Working notes
 
