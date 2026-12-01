@@ -80,5 +80,16 @@ let cleared = 0;
 for (let p = 0; p < W * H; p++) if (b[p*4+3] === 0) cleared++;
 ok('a busy image is left almost entirely alone', cleared < W * H * 0.05, cleared + ' of ' + (W*H) + ' px cleared');
 
+/* ---- "Also clear inside letters" -----------------------------------------
+   The counter of a B or a D is background trapped by the letter around it.
+   Connectivity protects it by design; this option is for art where that
+   trapped dark is the shirt showing through, not part of the design. */
+const all = bthRemoveBg(img, W, H, 0.04, 0.60, true).data;
+ok('with the option on, enclosed background clears', all[at(CX, CY) + 3] === 0, all[at(CX, CY) + 3]);
+ok('  ...and solid artwork is still left alone', all[at(CX + 15, CY) + 3] === 255, all[at(CX + 15, CY) + 3]);
+ok('  ...and the glow still fades', all[at(glowX, CY) + 3] > 0 && all[at(glowX, CY) + 3] < 255, all[at(glowX, CY) + 3]);
+ok('  ...and its colour is still recovered', all[at(glowX, CY)] >= 200, all[at(glowX, CY)]);
+ok('off by default: the same pixel survives', d[at(CX, CY) + 3] === 255, d[at(CX, CY) + 3]);
+
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);

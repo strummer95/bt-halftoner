@@ -98,6 +98,9 @@ function bth_shortcode() {
     <div class="ht-row"><input id="bth-bgtol" type="range" min="0" max="30" step="1" value="4"><span class="ht-val" id="bth-bgtolV"></span></div>
     <div class="ht-hint">Raise it if a haze of the old background is left behind.</div>
 
+    <label><input id="bth-bgall" type="checkbox"> Also clear inside letters</label>
+    <div class="ht-hint">Clears background trapped inside a B, D or O. Leave it off if dark areas enclosed by your artwork are meant to be there.</div>
+
     <label>Keep artwork above</label>
     <div class="ht-row"><input id="bth-bgkeep" type="range" min="10" max="95" step="1" value="60"><span class="ht-val" id="bth-bgkeepV"></span></div>
     <div class="ht-hint" id="bth-bgH">Anything this far from the background colour is artwork and is left alone. Lower it if a glow is not fading out; raise it if the edges of the art are being eaten.</div>
@@ -431,20 +434,31 @@ function bth_shortcode() {
      three-quarter alpha, so un-compositing by it left the colour dark, and a
      gate loose enough to reach the glow also walked through solid artwork and
      emptied the black inside it. */
-  function bthRemoveBg(src, w, h, tol, keep) {
+  function bthRemoveBg(src, w, h, tol, keep, all) {
     var d = new Uint8ClampedArray(src);          // never edit the original
     var bg = bthBgColour(d, w, h);
     var n = w * h;
     var seen = new Uint8Array(n), stack = new Int32Array(n), sp = 0, k, i, x, y;
     if (keep <= tol) keep = tol + 0.01;
 
+    /* `all` drops the connectivity rule: every pixel is judged on its own
+       colour, so background trapped inside a letter - the counter of a B or a
+       D, the middle of an O - clears like the rest of it. Off by default
+       because enclosed dark is an outline or a shadow in plenty of artwork and
+       clearing it would punch holes in the design. `keep` is what protects the
+       solid art in this mode, since there is no longer a fill that stops at
+       its edge. */
+    if (all) { for (k = 0; k < n; k++) seen[k] = 1; }
+
     function push(k) {
       if (seen[k]) return;
       if (bthDiff(d, k * 4, bg) >= keep) return;   // artwork: stop here
       seen[k] = 1; stack[sp++] = k;
     }
-    for (x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
-    for (y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
+    if (!all) {
+      for (x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
+      for (y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
+    }
 
     while (sp > 0) {
       k = stack[--sp]; x = k % w; y = (k / w) | 0;
@@ -458,6 +472,7 @@ function bth_shortcode() {
       if (!seen[k]) continue;                    // untouched artwork stays as it is
       i = k * 4;
       var a = bthDiff(d, i, bg);
+      if (all && a >= keep) continue;            // solid artwork: leave it alone
       if (a <= tol) { d[i + 3] = 0; continue; }
       if (a > 1) a = 1;
       // Un-composite. What is in the file is the art already mixed with the
@@ -554,7 +569,7 @@ function bth_shortcode() {
     }
     var tol  = (+el('bgtol').value) / 100;
     var keep = (+el('bgkeep').value) / 100;
-    var r = bthRemoveBg(it.orig, it.w, it.h, tol, keep);
+    var r = bthRemoveBg(it.orig, it.w, it.h, tol, keep, el('bgall').checked);
     it.data = r.data;
     it.bg = r.bg;
     it.noAlpha = false;
@@ -572,6 +587,7 @@ function bth_shortcode() {
       localStorage.setItem('bth-bgon',   el('bgon').checked ? '1' : '0');
       localStorage.setItem('bth-bgtol',  el('bgtol').value);
       localStorage.setItem('bth-bgkeep', el('bgkeep').value);
+      localStorage.setItem('bth-bgall',  el('bgall').checked ? '1' : '0');
     } catch (e) {}
     if (cur >= 0) {
       bthApplyBg(items[cur]);
@@ -586,8 +602,10 @@ function bth_shortcode() {
     if (localStorage.getItem('bth-bgon') === '1') el('bgon').checked = true;
     var _t = localStorage.getItem('bth-bgtol');  if (_t !== null) el('bgtol').value  = _t;
     var _k = localStorage.getItem('bth-bgkeep'); if (_k !== null) el('bgkeep').value = _k;
+    if (localStorage.getItem('bth-bgall') === '1') el('bgall').checked = true;
   } catch (e) {}
   el('bgon').addEventListener('change', bthBgChanged);
+  el('bgall').addEventListener('change', bthBgChanged);
   ['bgtol', 'bgkeep'].forEach(function (id) {
     el(id).addEventListener('input', function () {
       el(id + 'V').textContent = el(id).value + '%';
