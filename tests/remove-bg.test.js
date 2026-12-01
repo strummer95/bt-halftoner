@@ -48,10 +48,9 @@ ok('corner is fully transparent', d[at(2, 2) + 3] === 0, d[at(2, 2) + 3]);
 ok('edge midpoint is fully transparent', d[at(W - 2, CY) + 3] === 0, d[at(W - 2, CY) + 3]);
 ok('solid artwork stays fully opaque', d[at(CX + 15, CY) + 3] === 255, d[at(CX + 15, CY) + 3]);
 
-/* the one that matters: black enclosed by artwork is not reachable from the
-   border, so it is never visited and keeps its alpha */
-ok('BLACK INSIDE THE ART STAYS SOLID', d[at(CX, CY) + 3] === 255, d[at(CX, CY) + 3]);
-ok('  ...and is still black', d[at(CX, CY)] === 0 && d[at(CX, CY) + 1] === 0);
+/* the one that matters: the counter of a B is background too. Asking for a
+   colour to go and getting most of it is the failure this exists to prevent. */
+ok('BACKGROUND ENCLOSED BY ARTWORK IS CLEARED', d[at(CX, CY) + 3] === 0, d[at(CX, CY) + 3]);
 
 /* the glow becomes partial alpha rather than being cut off */
 const ga = d[at(glowX, CY) + 3];
@@ -70,6 +69,14 @@ ok('alpha falls off outward through the glow', a1 > a2, a1 + ' -> ' + a2);
 /* the original must not be touched */
 ok('the source image is left alone', img[at(2, 2) + 3] === 255);
 
+/* solid artwork is held opaque by `keep` alone now, with no fill to stop at
+   its edge - so that gate is doing real work and is worth pinning down */
+const low = bthRemoveBg(img, W, H, 0.04, 0.20).data;
+ok('a LOW threshold keeps more as artwork', low[at(CX + 15, CY) + 3] === 255, low[at(CX + 15, CY) + 3]);
+ok('  ...so a glow below it stays solid too', low[at(glowX, CY) + 3] === 255, low[at(glowX, CY) + 3]);
+const high = bthRemoveBg(img, W, H, 0.04, 0.95).data;
+ok('a HIGH threshold treats more as background', high[at(CX + 15, CY) + 3] < 255, high[at(CX + 15, CY) + 3]);
+
 /* a picture with no flat border should lose almost nothing */
 const busy = new Uint8ClampedArray(W * H * 4);
 for (let p = 0; p < W * H; p++) {
@@ -79,17 +86,6 @@ const b = bthRemoveBg(busy, W, H, 0.04, 0.60).data;
 let cleared = 0;
 for (let p = 0; p < W * H; p++) if (b[p*4+3] === 0) cleared++;
 ok('a busy image is left almost entirely alone', cleared < W * H * 0.05, cleared + ' of ' + (W*H) + ' px cleared');
-
-/* ---- "Also clear inside letters" -----------------------------------------
-   The counter of a B or a D is background trapped by the letter around it.
-   Connectivity protects it by design; this option is for art where that
-   trapped dark is the shirt showing through, not part of the design. */
-const all = bthRemoveBg(img, W, H, 0.04, 0.60, true).data;
-ok('with the option on, enclosed background clears', all[at(CX, CY) + 3] === 0, all[at(CX, CY) + 3]);
-ok('  ...and solid artwork is still left alone', all[at(CX + 15, CY) + 3] === 255, all[at(CX + 15, CY) + 3]);
-ok('  ...and the glow still fades', all[at(glowX, CY) + 3] > 0 && all[at(glowX, CY) + 3] < 255, all[at(glowX, CY) + 3]);
-ok('  ...and its colour is still recovered', all[at(glowX, CY)] >= 200, all[at(glowX, CY)]);
-ok('off by default: the same pixel survives', d[at(CX, CY) + 3] === 255, d[at(CX, CY) + 3]);
 
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);
