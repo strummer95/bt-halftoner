@@ -87,5 +87,28 @@ let cleared = 0;
 for (let p = 0; p < W * H; p++) if (b[p*4+3] === 0) cleared++;
 ok('a busy image is left almost entirely alone', cleared < W * H * 0.05, cleared + ' of ' + (W*H) + ' px cleared');
 
+/* ---- naming the background yourself --------------------------------------
+   A picture that runs edge to edge gives the border reader nothing to go on:
+   a black-to-white fade has black down one side and white down the other, and
+   whichever wins becomes the background while the other becomes the ink. That
+   is the difference between dots that ARE the print and dots that are the hole
+   in it, so it has to be sayable outright. */
+const ramp = new Uint8ClampedArray(W * H * 4);
+for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+  const i = (y * W + x) * 4, v = Math.round(255 * x / (W - 1));
+  ramp[i] = ramp[i+1] = ramp[i+2] = v; ramp[i+3] = 255;
+}
+const dark = at(4, CY), light = at(W - 5, CY);
+
+const bgWhite = bthRemoveBg(ramp, W, H, 0.04, 0.95, [255, 255, 255]).data;
+ok('background white: the white end clears',  bgWhite[light + 3] === 0,   bgWhite[light + 3]);
+ok('  ...and the black end is the ink',       bgWhite[dark + 3] > 200,    bgWhite[dark + 3]);
+
+const bgBlack = bthRemoveBg(ramp, W, H, 0.04, 0.95, [0, 0, 0]).data;
+ok('background black: the black end clears',  bgBlack[dark + 3] === 0,    bgBlack[dark + 3]);
+ok('  ...and the white end is the ink',       bgBlack[light + 3] > 200,   bgBlack[light + 3]);
+ok('the two are opposites, as they should be',
+   (bgWhite[dark + 3] > 200) && (bgBlack[dark + 3] === 0));
+
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
 process.exit(fails ? 1 : 0);

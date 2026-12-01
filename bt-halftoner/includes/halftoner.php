@@ -94,6 +94,14 @@ function bth_shortcode() {
   <div class="ht-hint">For art that arrives on a flat background (an AI render on black, a JPG). Nothing to dot until the background is gone.</div>
 
   <div id="bth-bgbox" style="display:none">
+    <label>Background colour</label>
+    <div class="ht-row">
+      <input id="bth-bgcol" type="color" value="#000000" style="flex:none;width:44px;height:30px;padding:2px">
+      <button type="button" id="bth-bgauto" style="flex:none">Auto</button>
+      <span class="ht-val" id="bth-bgcolV" style="flex:1"></span>
+    </div>
+    <div class="ht-hint">Whichever colour this is becomes transparent; everything else is the ink. On a black-to-white fade, set it to white for black dots, or black for white dots.</div>
+
     <label>Background tolerance</label>
     <div class="ht-row"><input id="bth-bgtol" type="range" min="0" max="30" step="1" value="4"><span class="ht-val" id="bth-bgtolV"></span></div>
     <div class="ht-hint">Raise it if a haze of the old background is left behind.</div>
@@ -435,9 +443,15 @@ function bth_shortcode() {
      Then it is un-composited. A glow is the art already mixed with the
      background behind it, so it is darkened in the file; lifting the alpha
      without undoing that mix leaves a muddy glow that halftones muddy.     */
-  function bthRemoveBg(src, w, h, tol, keep) {
+  function bthRemoveBg(src, w, h, tol, keep, pick) {
     var d = new Uint8ClampedArray(src);          // never edit the original
-    var bg = bthBgColour(d, w, h);
+    /* Reading the border works for art sitting on a flat field, and guesses
+       badly when the picture runs edge to edge: a black-to-white gradient has
+       black down one side and white down the other, and whichever one wins
+       becomes the background while the other becomes the ink. That is the
+       difference between dots that are the print and dots that are the hole
+       in it, so it has to be something you can say outright. */
+    var bg = pick ? pick : bthBgColour(d, w, h);
     var n = w * h, k, i;
     if (keep <= tol) keep = tol + 0.01;
 
@@ -539,11 +553,22 @@ function bth_shortcode() {
     }
     var tol  = (+el('bgtol').value) / 100;
     var keep = (+el('bgkeep').value) / 100;
-    var r = bthRemoveBg(it.orig, it.w, it.h, tol, keep);
+    var pick = bthAuto ? null : bthHexRgb(el('bgcol').value);
+    var r = bthRemoveBg(it.orig, it.w, it.h, tol, keep, pick);
     it.data = r.data;
     it.bg = r.bg;
+    el('bgcol').value = bthRgbHex(r.bg);
+    el('bgcolV').textContent = bthAuto ? 'read from the edges' : 'set by you';
     it.noAlpha = false;
     it.bgDone = true;
+  }
+  var bthAuto = true;
+  function bthHexRgb(h) {
+    h = String(h).replace('#', '');
+    return [parseInt(h.slice(0, 2), 16) || 0, parseInt(h.slice(2, 4), 16) || 0, parseInt(h.slice(4, 6), 16) || 0];
+  }
+  function bthRgbHex(c) {
+    return '#' + [0, 1, 2].map(function (i) { return ('0' + Math.round(c[i]).toString(16)).slice(-2); }).join('');
   }
   function bthAnyAlpha(d) {
     for (var p = 3; p < d.length; p += 4) if (d[p] < 255) return true;
@@ -557,6 +582,8 @@ function bth_shortcode() {
       localStorage.setItem('bth-bgon',   el('bgon').checked ? '1' : '0');
       localStorage.setItem('bth-bgtol',  el('bgtol').value);
       localStorage.setItem('bth-bgkeep', el('bgkeep').value);
+      localStorage.setItem('bth-bgauto', bthAuto ? '1' : '0');
+      if (!bthAuto) localStorage.setItem('bth-bgcol', el('bgcol').value);
     } catch (e) {}
     if (cur >= 0) {
       bthApplyBg(items[cur]);
@@ -573,6 +600,14 @@ function bth_shortcode() {
     var _k = localStorage.getItem('bth-bgkeep'); if (_k !== null) el('bgkeep').value = _k;
   } catch (e) {}
   el('bgon').addEventListener('change', bthBgChanged);
+  el('bgcol').addEventListener('input', function () { bthAuto = false; bthBgChanged(); });
+  el('bgauto').addEventListener('click', function () { bthAuto = true; bthBgChanged(); });
+  try {
+    if (localStorage.getItem('bth-bgauto') === '0') {
+      bthAuto = false;
+      var _bc = localStorage.getItem('bth-bgcol'); if (_bc) el('bgcol').value = _bc;
+    }
+  } catch (e) {}
   ['bgtol', 'bgkeep'].forEach(function (id) {
     el(id).addEventListener('input', function () {
       el(id + 'V').textContent = el(id).value + '%';
