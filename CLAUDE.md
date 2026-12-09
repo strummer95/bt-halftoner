@@ -6,7 +6,7 @@ shortcode exists (BT Portal 0.60.0+, same pattern as the Quote tab and BT Quote)
 
 - Site: boomerts.com (AWS Lightsail Bitnami WordPress, NOT IONOS; Boomer T's is a separate company
   from Duck and Rabbit Co.)
-- Current version: **0.5.3**. Constant `BTH_VERSION`, prefix `bth_`, element ids `bth-`.
+- Current version: **0.5.4**. Constant `BTH_VERSION`, prefix `bth_`, element ids `bth-`.
 - Repo: `strummer95/bt-halftoner` (must stay **public**: the updater reads `manifest.json` through
   `api.github.com` without a token).
 
@@ -19,6 +19,16 @@ or WordPress loops on an update it already has:
 2. `BTH_VERSION` in the same file
 3. `version` in `manifest.json`
 4. The version inside the zip
+
+Run `php tests/release.test.php` before committing: it checks all four spots agree, both zips
+exist and declare the right version inside, and the manifest still parses.
+
+**`changelog` in `manifest.json` is ONE HTML STRING, not a list.** Releases 0.5.1, 0.5.2 and
+0.5.3 each prepended an entry to it as though it were a list, which exploded the history into
+7,935 single-character entries and took the file from 8 KB to 74 KB. The version and the
+download URL stayed correct, so updates kept working and nothing looked wrong until somebody
+opened the Updates panel. Prepend with string concatenation. The release test fails on that
+shape. bt-portal and bt-catalog were hit by the same mistake on the same day.
 
 Steps: edit under `bt-halftoner/`, bump both, `php -l` touched files, build `bt-halftoner-X.Y.Z.zip`
 and plain `bt-halftoner.zip` at the repo root (zip the folder, not its contents, exclude `.DS_Store`),
@@ -153,6 +163,33 @@ smaller than the 0.8 mm minimum dot, so every cell goes solid. **That tension is
 and the two ways out are to leave fine detail solid (lower Artwork starts at) or to print bigger.
 `bthGrid()` puts the cell size and the cell count in the status line so it is visible rather than
 guessed. Do not "fix" the slider; it is not broken.
+
+## A dark color on a black background is not background (0.5.4)
+
+Dillon, Dec 2026, on a Merry Christmas design: "the halftoner tool missed some stuff here".
+The lit faces of a gold star printed solid; the shaded faces broke into half-coverage orange
+dots, with a hard edge between them that is nowhere in the artwork.
+
+**The halftoner did nothing wrong. Background removal did it**, and it is the doves' feathers
+again in a new costume:
+
+- The shaded gold measures `rgb(130, 74, 4)`. Max-channel distance from black is **0.51**,
+  under the 0.60 default for **Artwork starts at**, so it lands in the ramp.
+- It gets alpha 0.51, is un-composited to `rgb(255, 145, 8)` - which is why **the dots are
+  BRIGHTER than the solid gold beside them**. That brightening is the diagnostic: dots that
+  are more saturated than their surroundings mean the ramp, not the halftone.
+- 51% alpha then halftones to 51% coverage, exactly as it should.
+- The fix is the documented one: **LOWER Artwork starts at.** At 50% that gold is solid again.
+
+Nothing about the algorithm changed in 0.5.4. What changed is that the tool now SAYS so:
+`bthRampShare(orig, out)` counts pixels whose alpha removal **lowered without clearing**
+(comparing against `orig` is what keeps a file's own soft alpha out of the count), and
+`report()` appends the share plus which way to move the control once it is over 3%.
+
+This is the second time the same cause has been read as the tool being broken, and both times
+the preview could not show it: the original pane is the raw file and the halftoned pane shows
+the end of the chain, so the middle step is invisible by construction. That is why it belongs
+in the status line. `tests/dark-on-black.test.js` pins the real numbers off Dillon's screenshot.
 
 ## The halftone cache must key on the pixels, not the settings (0.5.3)
 

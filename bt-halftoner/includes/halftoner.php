@@ -591,6 +591,22 @@ function bth_shortcode() {
   });
 
   /* Re-derive the working pixels for one item from its untouched original. */
+  /* How much of the art background removal made part-transparent.
+     A pixel counts when removal LOWERED its alpha without clearing it: that is
+     exactly the ramp between Background tolerance and Artwork starts at, and
+     those pixels are the ones that come out as dots. Comparing against orig is
+     what keeps a file's own soft alpha out of the count. */
+  function bthRampShare(orig, out) {
+    var inked = 0, ramp = 0;
+    for (var i = 3; i < out.length; i += 4) {
+      var a = out[i];
+      if (!a) continue;
+      inked++;
+      if (a < orig[i]) ramp++;
+    }
+    return inked ? ramp / inked : 0;
+  }
+
   function bthApplyBg(it) {
     if (!it) return;
     if (!el('bgon').checked) {
@@ -598,6 +614,7 @@ function bth_shortcode() {
       it.noAlpha = !bthAnyAlpha(it.orig);
       it.bgDone = false;
       it.srcKey = 'raw';
+      it.ramp = 0;
       return;
     }
     var tol  = (+el('bgtol').value) / 100;
@@ -610,6 +627,7 @@ function bth_shortcode() {
     el('bgcolV').textContent = bthAuto ? 'read from the edges' : 'set by you';
     it.noAlpha = false;
     it.bgDone = true;
+    it.ramp = bthRampShare(it.orig, r.data);
     it.srcKey = bthSrcKey();
   }
 
@@ -742,6 +760,15 @@ function bth_shortcode() {
     t += bthGrid(it, s);
     if (ms) t += ' · ' + (ms / 1000).toFixed(1) + 's';
     if (it.noAlpha) t += ' · This image has no transparency, so there is nothing to dot. Use a transparent PNG.';
+    /* Art on a black background has dark colours close to that background, so
+       they land in the ramp, get a part alpha and dot away - and from the
+       outside it looks like the halftoner skipped a solid area. It is the one
+       thing the preview cannot show, so the status line has to. */
+    if (it.ramp > 0.03) {
+      t += ' · Background removal made ' + Math.round(it.ramp * 100)
+         + '% of the art part-transparent, and part-transparent prints as dots.'
+         + ' If something solid broke into dots, LOWER "Artwork starts at".';
+    }
     status(t);
   }
 
