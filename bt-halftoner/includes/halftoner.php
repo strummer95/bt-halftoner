@@ -125,7 +125,7 @@ function bth_shortcode() {
 
   <label>Smallest gap</label>
   <div class="ht-row"><input id="bth-gap" type="range" min="0" max="2" step="0.05" value="0.6"><span class="ht-val" id="bth-gapV"></span></div>
-  <div class="ht-hint">Holes between dots smaller than this fill in, so those spots print solid instead.</div>
+  <div class="ht-hint">Holes between dots smaller than this fill in on press. Once they reach it they stop shrinking and thin out instead, the way the dots do at the faint end.</div>
   <div class="ht-hint" style="margin-top:4px">Not sure? Print the <a href="#" id="bth-sheet">dot test sheet</a> and use the smallest dot and hole that came out clean.</div>
 
   <button type="button" id="bth-reset" style="width:100%;margin-top:10px">Reset to recommended</button>
@@ -203,6 +203,71 @@ function bth_shortcode() {
       h = Math.imul(h ^ (h >>> 13), 1274126177);
       return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
     }
+
+    /* Blue noise, 0.6.0. Where dots are too small to shrink any further they
+       thin out instead, and which cells keep a dot was decided by hash() -
+       white noise. White noise clumps: it puts three dots in one corner and
+       leaves a bare patch next to it, which in a fade reads as grain and
+       blotches, not as a smooth screen.
+
+       Blue noise is the same average density with the clumps and the voids
+       taken out, so min-size dots land evenly however few of them there are.
+       That is what a fine screen looks like, and it is the single biggest
+       difference between this and a mechanical-looking halftone.
+
+       Built by void-and-cluster (Ulichney 1993) on a 64x64 wrap-around tile:
+       repeatedly take the dot from the tightest cluster and move it into the
+       largest void until neither moves, then rank every cell by the order it
+       would be removed from, or added to, that pattern. The energy field is
+       kept incrementally - one Gaussian splat per change - so this is a few
+       million operations once per worker, not per image. */
+    var BN = null, BN_N = 64;
+    function buildBlueNoise() {
+      var N = BN_N, M = N * N, i, j, x, y;
+      var sigma = 1.9, rad = 5, K = [], kw = 2 * rad + 1;
+      for (y = -rad; y <= rad; y++) for (x = -rad; x <= rad; x++)
+        K.push(Math.exp(-(x * x + y * y) / (2 * sigma * sigma)));
+      var E = new Float64Array(M), on = new Uint8Array(M);
+      function splat(p, sign) {
+        var px = p % N, py = (p / N) | 0, n = 0;
+        for (var dy = -rad; dy <= rad; dy++) {
+          var yy = (py + dy + N) % N;
+          for (var dx = -rad; dx <= rad; dx++, n++) {
+            var xx = (px + dx + N) % N;
+            E[yy * N + xx] += sign * K[n];
+          }
+        }
+      }
+      // a repeatable scatter to start from - the result is then forced even
+      var seed = 1, ones = 0, want = (M * 0.1) | 0;
+      function rnd() { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return seed / 0x7fffffff; }
+      while (ones < want) { var p = (rnd() * M) | 0; if (!on[p]) { on[p] = 1; splat(p, 1); ones++; } }
+
+      function tightest() { var b = -1, bv = -Infinity;
+        for (var q = 0; q < M; q++) if (on[q] && E[q] > bv) { bv = E[q]; b = q; } return b; }
+      function emptiest() { var b = -1, bv = Infinity;
+        for (var q = 0; q < M; q++) if (!on[q] && E[q] < bv) { bv = E[q]; b = q; } return b; }
+
+      for (var pass = 0; pass < M; pass++) {       // settle the prototype
+        var c = tightest(); on[c] = 0; splat(c, -1);
+        var v = emptiest();
+        if (v === c) { on[c] = 1; splat(c, 1); break; }
+        on[v] = 1; splat(v, 1);
+      }
+      var proto = on.slice(), protoE = E.slice(), rank = new Int32Array(M);
+      // phase 1: unpick the prototype, hardest cluster first, counting down
+      for (i = ones - 1; i >= 0; i--) { var t = tightest(); rank[t] = i; on[t] = 0; splat(t, -1); }
+      // phase 2: fill the prototype back up, biggest void first, counting up
+      on = proto; E = protoE;
+      for (i = ones; i < M; i++) { var e = emptiest(); rank[e] = i; on[e] = 1; splat(e, 1); }
+      var out = new Float32Array(M);
+      for (i = 0; i < M; i++) out[i] = (rank[i] + 0.5) / M;
+      return out;
+    }
+    function bn(i, j) {
+      if (!BN) BN = buildBlueNoise();
+      return BN[(((j % BN_N) + BN_N) % BN_N) * BN_N + (((i % BN_N) + BN_N) % BN_N)];
+    }
     // ink fraction of a cell covered by a centred dot of radius r (cell units)
     function covFor(r) {
       if (r <= 0) return 0;
@@ -235,6 +300,16 @@ function bth_shortcode() {
       // the hole between four dots has diameter 2*(sqrt(.5) - r) cells
       var rGap = Math.SQRT1_2 - (s.minGapMm * pxPerMm / 2) / cell;
       var covGap = rGap <= rMin ? covMin : covFor(rGap);
+      /* The shadow end used to be a cliff: the moment the gaps between dots
+         would close, the cell printed flat solid. At the defaults that is a
+         jump from 68% ink to 100% at 85% opacity, and in a gradient it reads
+         as a hard line - the thing a screen print does NOT do.
+         A real screen does the mirror image of the highlight end: the dots
+         merge and what is left is shrinking white specks that thin out. So
+         above covGap the cell prints solid with a HOLE, sized by the same
+         inversion applied to the uninked fraction, and once the hole hits the
+         minimum gap it stops shrinking and thins out on the same blue noise. */
+      var rHoleMin = (s.minGapMm * pxPerMm / 2) / cell, covHoleMin = covFor(rHoleMin);
       var cache = new Map();
       function cellInfo(i, j) {
         var key = i * 100003 + j, v = cache.get(key);
@@ -243,17 +318,23 @@ function bth_shortcode() {
         var cx = u * co - vv * si, cy = u * si + vv * co, q = cell * .25;
         // average over the cell so dots follow the fade, not single noisy pixels
         var a = (A(cx, cy) * 2 + A(cx - q, cy - q) + A(cx + q, cy - q) + A(cx - q, cy + q) + A(cx + q, cy + q)) / 6;
-        var r = -1;
-        if (a >= covGap && covGap < 1) r = R_MAX * cell;      // holes would plug: print solid
+        var r = -1, kind = 0;        // 0 dot, 1 solid with a hole, 2 solid
+        if (a >= covGap && covGap < 1) {
+          var hc = 1 - a;                                   // the uninked share
+          if (hc >= covHoleMin) { r = radiusFor(hc) * cell; kind = 1; }
+          else if (hc > 0.004 && covHoleMin > 0 && bn(i, j) < hc / covHoleMin) {
+            r = rHoleMin * cell; kind = 1;                  // holes thinning out
+          } else { r = R_MAX * cell; kind = 2; }
+        }
         else if (a >= covMin) r = radiusFor(a) * cell;
         else if (a > 0.004 && covMin > 0) {
           // Below the smallest printable dot, dots stop shrinking and start
           // thinning out: keep a minimum-size dot in a fraction a/covMin of
           // cells, so the ink area still matches the opacity and the fade
           // trails off into scattered dots instead of stopping at a line.
-          if (hash(i, j) < a / covMin) r = rMin * cell;
+          if (bn(i, j) < a / covMin) r = rMin * cell;
         }
-        v = [cx, cy, r];
+        v = [cx, cy, r, kind];
         cache.set(key, v);
         return v;
       }
@@ -269,9 +350,19 @@ function bth_shortcode() {
           if (!ink) {
             var u = (x + .5) * co + (y + .5) * si, v = -(x + .5) * si + (y + .5) * co;
             var ci = Math.floor(u / cell), cj = Math.floor(v / cell);
+            /* A hole belongs to its own cell and never reaches past it, so the
+               cell the pixel is in decides on its own. A dot can overlap its
+               neighbours, so that still asks the ring around it - and a dot
+               next to a solid cell can only ever add ink, never take it away. */
+            var own = cellInfo(ci, cj);
+            if (own[3] === 2) ink = true;
+            else if (own[3] === 1) {
+              var hx = x + .5 - own[0], hy = y + .5 - own[1];
+              ink = hx * hx + hy * hy > own[2] * own[2];
+            }
             for (var dj = -1; dj <= 1 && !ink; dj++) for (var di = -1; di <= 1 && !ink; di++) {
               var c = cellInfo(ci + di, cj + dj);
-              if (c[2] <= 0) continue;
+              if (c[2] <= 0 || c[3] !== 0) continue;
               var dx = x + .5 - c[0], dy = y + .5 - c[1];
               if (dx * dx + dy * dy <= c[2] * c[2]) ink = true;
             }
@@ -847,13 +938,17 @@ function bth_shortcode() {
       return 'Dots stay ' + d.minMm.toFixed(2) + ' mm and never grow'
            + ' - they only thin out. Lower LPI, or lower the smallest dot.';
     }
+    /* 0.6.0: past this point it is no longer "solid". The dots merge and what
+       is left is holes, which shrink to the minimum gap and then thin out the
+       same way the dots did at the other end. */
     return 'Dots grow ' + d.minMm.toFixed(2) + ' mm to ' + d.maxMm.toFixed(2)
-         + ' mm, then print solid above ' + Math.round(d.solidAt * 100) + '% opacity.';
+         + ' mm. Above ' + Math.round(d.solidAt * 100) + '% they merge, and '
+         + s.minGapMm.toFixed(2) + ' mm holes thin out to solid.';
   }
 
   function report(it, s, ms) {
-    var t = (it.w / s.dpi).toFixed(2) + '″ × ' + (it.h / s.dpi).toFixed(2) + '″ · output ' + it.out.w + '×' + it.out.h + 'px @ ' + (s.dpi * s.scale) + ' DPI';
-    t += ' · ' + bthRangeText(s) + ' Gaps ' + s.minGapMm.toFixed(2) + ' mm and up.';
+    var t = (it.w / s.dpi).toFixed(2) + '″ × ' + (it.h / s.dpi).toFixed(2) + '″ · output ' + it.out.w + '×' + it.out.h + 'px @ ' + Math.round(s.dpi * s.scale) + ' DPI';
+    t += ' · ' + bthRangeText(s);
     t += bthGrid(it, s);
     if (ms) t += ' · ' + (ms / 1000).toFixed(1) + 's';
     if (it.noAlpha) t += ' · This image has no transparency, so there is nothing to dot. Use a transparent PNG.';

@@ -6,7 +6,7 @@ shortcode exists (BT Portal 0.60.0+, same pattern as the Quote tab and BT Quote)
 
 - Site: boomerts.com (AWS Lightsail Bitnami WordPress, NOT IONOS; Boomer T's is a separate company
   from Duck and Rabbit Co.)
-- Current version: **0.5.5**. Constant `BTH_VERSION`, prefix `bth_`, element ids `bth-`.
+- Current version: **0.6.0**. Constant `BTH_VERSION`, prefix `bth_`, element ids `bth-`.
 - Repo: `strummer95/bt-halftoner` (must stay **public**: the updater reads `manifest.json` through
   `api.github.com` without a token).
 
@@ -164,7 +164,60 @@ and the two ways out are to leave fine detail solid (lower Artwork starts at) or
 `bthGrid()` puts the cell size and the cell count in the status line so it is visible rather than
 guessed. Do not "fix" the slider; it is not broken.
 
-## The dot-size range, and Image DPI is not the grid (0.5.5)
+## The core concept: a fine screen, only smoother (0.6.0)
+
+Dillon, Dec 2026: "you need understand the core concept... it should basically make the
+artwork, look screenprintined, on fine mesh ... but a lttile better, a litter more natural
+and nice looking ... like smoother".
+
+Two things were stopping that. Both were measurable, so neither was a matter of taste.
+
+**1. The faint end was speckly: white noise clumps.** Below the smallest printable dot the
+dots stop shrinking and thin out, and which cells kept one was `hash(i, j)` - white noise.
+White noise puts three dots in one corner and leaves a bare patch beside it, which in a
+fade reads as grain and blotches, not as a screen.
+
+`buildBlueNoise()` builds a 64x64 wrap-around tile by **void-and-cluster** (Ulichney 1993):
+move the dot from the tightest cluster into the largest void until neither moves, then rank
+every cell by the order it leaves, or joins, that pattern. The energy field is kept
+incrementally - one Gaussian splat per change - so it is a few million operations **once per
+worker**, not per image. `bn(i, j)` replaces `hash()` in both thinning branches. Measured on
+a flat area over 5 mm tiles, patch-to-patch variation:
+
+| opacity | 0.5.6 (white) | 0.6.0 (blue) |
+|---|---|---|
+| 5% | 51.8% | 24.7% |
+| 8% | 36.3% | 18.2% |
+| 12% | 21.0% | 12.4% |
+
+Ink accuracy improved with it (5.4% -> 5.0% at 5% opacity). `hash()` is kept; nothing uses
+it now, but it is the thing to compare against if this is ever revisited.
+
+**2. The shadow end was a cliff, and that is the bigger one.** The moment the gaps between
+dots would close, the cell printed flat solid. At the defaults that is 84% ink at 85%
+opacity and **100% at 90%** - a hard line straight across a gradient, which is exactly what
+a screen print does NOT do.
+
+A real screen does the mirror image of the highlight end: the dots merge and what is left
+is white specks that shrink and then thin out. So above `covGap` the cell now prints solid
+with a **hole**, sized by the same `radiusFor()` inversion applied to the uninked share
+`1 - a`; once the hole reaches `minGapMm` it stops shrinking and thins out on the same blue
+noise. The tone curve is now straight to the top: 70->69.6, 80->79.3, 85->84.4, 90->89.4,
+95->94.0.
+
+- `cellInfo()` returns a **kind**: 0 dot, 1 solid-with-a-hole, 2 solid. A hole never reaches
+  past its own cell, so the pixel's own cell decides it alone; dots still ask the ring of
+  neighbours, and a dot beside a solid cell can only ever add ink.
+- `covHoleMin = covFor(rHoleMin)` is the hole's equivalent of `covMin`.
+- **The output guarantee is untouched**: every pixel is still alpha 0 or 255.
+- `bthRangeText()` had to change with it - past the handover it is no longer "solid", so it
+  now reads "Above 85% they merge, and 0.60 mm holes thin out to solid."
+
+`tests/smooth.test.js` pins both against the real engine and **fails nine ways on 0.5.6**.
+The evenness thresholds sit between what white noise manages and what blue noise does, so
+it is a real regression test rather than a snapshot.
+
+## The dot-size range, and the print size box (0.5.5, 0.5.6)
 
 Two questions from Dillon on the same afternoon, both about sizes, both answered by
 putting a number on screen instead of leaving it to be inferred.
@@ -216,11 +269,25 @@ screen - and the artwork beside them grew by the same six times, which is the en
 effect. Print it at the size it is really going on the shirt and nothing was gained; export
 300 DPI art as 50 and the RIP lays it down six times too big.
 
-`dpiHint()` states the print size the setting is about to produce ("At 50, 1500x1500 px
-prints 30.0&Prime; x 30.0&Prime;") and, under 150, says in words that low numbers do not
-make finer dots. `select()` calls `labels()` because setting `.value` from the PNG's pHYs
-fires no event. `tests/image-dpi.test.js` pins the invariant: fewer pixels, identical
-millimetres, identical coverage, print size the only thing that moved.
+0.5.5 answered that with a paragraph of hint text. **0.5.6 removed the box**, which is the
+real fix: Dillon, reading that hint, said "oh... image dpi is just the images native default
+ppi? dont make the editable thats dumb... i thgouth that was what i was setting the output
+at.." A file's own resolution is a fact about the file, and a typing box labelled DPI
+directly above a dropdown labelled Output resolution reads as the output control.
+
+- What you set is **Print size**, in inches wide. `curDpi()` derives `dpi = it.w / inches`
+  and `S()` reads that; the engine still works in DPI, because that is how millimetres
+  become pixels.
+- Loading a file seeds the print size from the file's own resolution - the only measurement
+  of it anyone has. A file stating none is sized as if it were 300 DPI and the hint says
+  outright that it is a guess.
+- `sizeHint()` reports what the file claims, and when the size you set disagrees, what that
+  resolution would have been. The output dropdown names the DPI it will export at.
+- **Print size is not in `BTH_DEFAULTS`**: it belongs to the file, not to the shop's press
+  settings, so Reset returns it to the file's own reading rather than to a number.
+- `tests/print-size.test.js` keeps the invariant that caused the confusion - a bigger print
+  size means fewer pixels per dot, identical millimetres, identical coverage - and asserts
+  no editable DPI field survives and nothing still reads one.
 
 ## A dark color on a black background is not background (0.5.4)
 

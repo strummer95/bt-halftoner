@@ -82,8 +82,23 @@ for (const s of [defaults,
   const p = bthDotRange(s), at = p.solidAt;
   const below = patch(Math.max(0.02, at - 0.06), s), above = patch(Math.min(0.999, at + 0.06), s);
   const tag = 'LPI ' + s.lpi + ' dot ' + s.minDotMm + ' gap ' + s.minGapMm;
-  ok(tag + ': just under the ceiling is NOT solid', below.cover < 0.95, below.cover.toFixed(3));
-  ok(tag + ': just over the ceiling IS solid', above.cover > 0.97, above.cover.toFixed(3));
+  ok(tag + ': just under the handover is dots, not solid', below.cover < 0.95, below.cover.toFixed(3));
+  /* 0.6.0: crossing it is no longer a cliff to flat solid. The dots merge and
+     holes take over, so the ink still tracks the opacity either side of it. */
+  ok(tag + ': crossing it does NOT jump to solid', above.cover < 0.97, above.cover.toFixed(3));
+  ok(tag + ': ink still tracks opacity across the handover',
+     Math.abs(above.cover - Math.min(0.999, at + 0.06)) < 0.05,
+     'opacity ' + Math.round(Math.min(0.999, at + 0.06) * 100) + '% -> ink ' + (above.cover * 100).toFixed(1) + '%');
+}
+
+/* ---- 3b. and the shadow end keeps going, instead of cliffing ----------- */
+for (const s of [defaults, { ...defaults, lpi: 12 }]) {
+  const a90 = patch(0.90, s), a95 = patch(0.95, s), a99 = patch(0.99, s);
+  ok('LPI ' + s.lpi + ': 90% opacity is not printed as solid', a90.cover < 0.95,
+     (a90.cover * 100).toFixed(1) + '%');
+  ok('LPI ' + s.lpi + ': 90 -> 95 -> 99% still climbs',
+     a90.cover < a95.cover && a95.cover < a99.cover,
+     [a90, a95, a99].map(v => (v.cover * 100).toFixed(1) + '%').join(' -> '));
 }
 
 /* ---- 4. the widest growing dot matches the engine ---------------------- */
@@ -113,8 +128,9 @@ ok('a low "Solid above" becomes the ceiling', Math.abs(forced.solidAt - 0.5) < 1
 /* ---- 7. no room to grow is said in words, not shown as a range --------- */
 const stuck = bthRangeText({ ...defaults, lpi: 40, minDotMm: 1.2, minGapMm: 0.6 });
 ok('a setting with no growing range says so', /never grow/.test(stuck), stuck);
-ok('and a normal setting quotes the range and the ceiling',
-   /grow 0\.80 mm to \d\.\d\d mm, then print solid above \d+% opacity\./.test(bthRangeText(defaults)),
+ok('and a normal setting quotes the range, the handover and the holes',
+   /grow 0\.80 mm to \d\.\d\d mm\. Above \d+% they merge, and 0\.60 mm holes thin out to solid\./
+     .test(bthRangeText(defaults)),
    bthRangeText(defaults));
 
 /* ---- 8. both readouts use it ------------------------------------------- */
