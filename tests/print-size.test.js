@@ -1,19 +1,23 @@
 /**
- * Image DPI sets the PRINT SIZE, not the dot size.
+ * You set the PRINT SIZE. The resolution is derived from it.
  *
- *     node tests/image-dpi.test.js
+ *     node tests/print-size.test.js
  *
  * Dillon, Dec 2026: "im confused by this... im used to wanting 300ppi for
- * printing... but it seems like a lower number gets smaller dots and better
- * fades", then "cuz at 50... its making the dots smaller, even though i didnt
- * change the smallest dot setting".
+ * printing... but it seems like a lower number gets smaller dots", then "cuz
+ * at 50... its making the dots smaller, even though i didnt change the
+ * smallest dot setting", and then, once it was explained: "oh... image dpi is
+ * just the images native default ppi? dont make the editable thats dumb... i
+ * thgouth that was what i was setting the output at.."
  *
- * He is reading the screen correctly. The dots ARE fewer pixels across at a
- * low Image DPI, because every size in this tool is in millimetres and this
- * number is what converts millimetres to pixels. In millimetres they do not
- * move at all - the artwork around them got bigger by exactly the same factor.
+ * He was right. A file's own resolution is a FACT about the file, and a
+ * typing box labelled DPI next to a dropdown labelled Output resolution reads
+ * as an output setting. 0.5.6 removed it: what you set is how wide it goes on
+ * the shirt, and dpi = pixels / inches falls out of that.
  *
- * That invariant is the thing the hint now claims, so it is pinned here.
+ * The engine still works in DPI, so the invariant that caused the confusion is
+ * still worth pinning: changing it changes the PRINT SIZE and the pixel count,
+ * never the millimetres.
  */
 const fs = require('fs'), path = require('path');
 const file = path.join(__dirname, '../bt-halftoner/includes/halftoner.php');
@@ -57,7 +61,7 @@ for (const dpi of [300, 150, 50]) {
 }
 
 /* ---- what he saw: the dots really are smaller in pixels ---------------- */
-ok('a lower Image DPI DOES make the dots fewer pixels across',
+ok('a bigger print size DOES make the dots fewer pixels across',
    at[50].px < at[150].px && at[150].px < at[300].px,
    at[300].px + ' px -> ' + at[150].px + ' px -> ' + at[50].px + ' px');
 
@@ -74,16 +78,32 @@ ok('the print size is what moved: 50 DPI prints 6x the width of 300',
    Math.abs(at[50].inches / at[300].inches - 6) < 0.01,
    at[300].inches.toFixed(1) + '" -> ' + at[50].inches.toFixed(1) + '"');
 
-/* ---- the field has to say so ------------------------------------------- */
-ok('the Image DPI field carries its own hint element', /id="bth-dpiH"/.test(src));
-ok('the hint says this is not the halftone grid', /Not the halftone grid/.test(src));
-ok('the hint quotes the print size the setting produces',
-   /prints '\s*\n?\s*\+ \(it\.w \/ dpi\)\.toFixed\(1\)/.test(src));
-ok('a low DPI is called out rather than left to be noticed',
-   /if \(dpi < 150\)/.test(src) && /do not make finer dots/.test(src));
-ok('labels\\(\\) refreshes it', /el\('solidV'\)[\s\S]{0,120}dpiHint\(\);/.test(src));
-ok('and loading a file refreshes it, since setting .value fires no event',
-   /if \(items\[i\]\.dpi\) el\('dpi'\)\.value = items\[i\]\.dpi;\s*\n\s*labels\(\);/.test(src));
+/* ---- the editable DPI box is gone ------------------------------------- */
+ok('no Image DPI input survives', !/id="bth-dpi"/.test(src));
+ok('nothing still reads one', !/el\('dpi'\)/.test(src));
+
+/* ---- what you set is the print size ------------------------------------ */
+ok('there is a print size field', /id="bth-pw"[^>]*type="number"/.test(src));
+ok('and it is in inches', /in wide<\/span>/.test(src));
+ok('the engine DPI is derived from it, pixels over inches',
+   /function curDpi\(\)[\s\S]{0,200}return it\.w \/ inches;/.test(src));
+ok('S\(\) uses the derived value', /dpi: curDpi\(\)/.test(src));
+
+/* ---- the file's own resolution seeds it, and is reported not typed ----- */
+ok('loading a file seeds the print size from its stated DPI',
+   /el\('pw'\)\.value = \(items\[i\]\.w \/ \(items\[i\]\.dpi \|\| 300\)\)\.toFixed\(2\)/.test(src));
+ok('the hint reports what the file itself says', /The file itself says/.test(src));
+ok('a file that states no resolution says so rather than pretending',
+   /states no resolution/.test(src));
+ok('a coarse size still gets the "only LOOK finer" warning', /only LOOK finer/.test(src));
+ok('the output dropdown names the DPI it will export at',
+   /Exports at '\s*\n?\s*\+ Math\.round\(dpi \* \(\+el\('scale'\)\.value\)\)/.test(src));
+
+/* ---- print size belongs to the file, not to Reset ---------------------- */
+ok('Reset does not carry a fixed resolution any more',
+   !/BTH_DEFAULTS = \{[^}]*dpi:/.test(src));
+ok('Reset re-reads the print size off the file',
+   /if \(it\) el\('pw'\)\.value = \(it\.w \/ \(it\.dpi \|\| 300\)\)\.toFixed\(2\)/.test(src));
 
 console.log(fails ? '\n' + fails + ' failed' : '\nall passed');
 process.exit(fails ? 1 : 0);

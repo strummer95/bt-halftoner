@@ -135,13 +135,13 @@ function bth_shortcode() {
   <div class="ht-row"><input id="bth-solid" type="range" min="70" max="100" step="1" value="97"><span class="ht-val" id="bth-solidV"></span></div>
   <div class="ht-hint">At least this opaque prints as solid ink.</div>
 
-  <label>Image DPI</label>
-  <input id="bth-dpi" type="number" min="72" max="1200" value="300">
-  <div class="ht-hint" id="bth-dpiH">Read from the PNG when it says.</div>
+  <label>Print size</label>
+  <div class="ht-row"><input id="bth-pw" type="number" min="1" max="200" step="0.25" value="12"><span class="ht-val">in wide</span></div>
+  <div class="ht-hint" id="bth-pwH">How big this goes on the shirt. Every millimeter setting above is measured against this.</div>
 
   <label>Output resolution</label>
   <select id="bth-scale"><option value="1">Same as image</option><option value="2" selected>2× (rounder dots)</option><option value="4">4× (big files)</option></select>
-  <div class="ht-hint">Same print size, more pixels per dot.</div>
+  <div class="ht-hint" id="bth-scaleH">Same print size, more pixels per dot.</div>
 
 
   <label>Left preview</label>
@@ -316,14 +316,18 @@ function bth_shortcode() {
      sheet: nothing under 0.8 mm held at actual size, holes under 0.6 mm
      plugged, and 15 LPI is what gives an 0.8 mm dot room to grow (at 25 LPI it
      already covers half its cell before it has started). */
+  // Print size is NOT here: it belongs to the file, not to the shop's press
+  // settings, so Reset puts it back to what the file says rather than to a number.
   var BTH_DEFAULTS = { lpi: '15', angle: '22.5', min: '0.8', gap: '0.6', solid: '97',
-                       dpi: '300', scale: '2', bgtol: '4', bgkeep: '60' };
+                       scale: '2', bgtol: '4', bgkeep: '60' };
 
   function bthReset() {
     Object.keys(BTH_DEFAULTS).forEach(function (id) {
       var e = el(id); if (e) e.value = BTH_DEFAULTS[id];
       try { localStorage.removeItem('bth-' + id); } catch (e2) {}
     });
+    var it = items[cur];
+    if (it) el('pw').value = (it.w / (it.dpi || 300)).toFixed(2);
     el('bgon').checked = false;
     el('bgcol').value = '#000000';
     bthAuto = true;
@@ -337,9 +341,26 @@ function bth_shortcode() {
     status('Settings back to the recommended ones: 0.8 mm dots, 0.6 mm gaps, 15 LPI.');
   }
 
+  /* 0.5.6: Dillon, after 0.5.5 explained the old Image DPI box: "oh... image
+     dpi is just the images native default ppi? dont make the editable thats
+     dumb... i thgouth that was what i was setting the output at.."
+
+     He is right on both counts. A file's own resolution is a FACT about the
+     file, not a setting, and putting it in a typing box invited exactly the
+     reading he gave it. So the box is gone and what you set is the thing a
+     print shop actually knows: how wide it goes on the shirt.
+
+     DPI is still what the engine needs - it is how millimetres become pixels -
+     but it is now DERIVED, pixels / inches, and the file's own number is shown
+     as a read-only fact that seeds the field. Nothing downstream changed. */
+  function curDpi() {
+    var it = items[cur], inches = +el('pw').value;
+    if (it && inches > 0) return it.w / inches;
+    return 300;
+  }
   function S() {
     return { lpi: +el('lpi').value, angle: +el('angle').value, minDotMm: +el('min').value, minGapMm: +el('gap').value,
-             solid: +el('solid').value / 100, dpi: +el('dpi').value || 300, scale: +el('scale').value };
+             solid: +el('solid').value / 100, dpi: curDpi(), scale: +el('scale').value };
   }
   function status(t) { el('status').textContent = t; }
   function labels() {
@@ -351,53 +372,40 @@ function bth_shortcode() {
     el('lpiH').textContent = 'Dots ' + pitch.toFixed(2) + ' mm apart. Lower = bigger, further-apart dots. '
       + bthRangeText(S());
     el('solidV').textContent = el('solid').value + '%';
-    dpiHint();
+    sizeHint();
   }
-  /* 0.5.5: Dillon, on a file whose PNG declared 50 DPI: "im confused by this...
-     im used to wanting 300ppi for printing... but it seems like a lower number
-     gets smaller dots and better fades", then "cuz at 50... its making the dots
-     smaller, even though i didnt change the smallest dot setting".
-
-     He is reading it right and the conclusion is still wrong, which is the
-     worst kind of confusion to leave somebody in. Two numbers here both read as
-     dots per inch. LPI is the halftone grid. THIS is the file's own resolution,
-     and the only thing it decides is how big the art prints.
-
-     The dots really do get smaller IN PIXELS, because every size in this tool
-     is set in millimetres and millimetres are converted to pixels through this
-     number. Measured on the real engine, a 1500 px file at 25% opacity:
-
-         300 DPI   prints  5.0 x 2.0 in   dot 23 px = 0.97 mm
-         150 DPI   prints 10.0 x 4.0 in   dot 12 px = 1.02 mm
-          50 DPI   prints 30.0 x 12.0 in  dot  4 px = 1.02 mm
-
-     Same millimetres every time. The preview is in pixels, so the dots shrink
-     on screen - but the artwork beside them grew by the same six times, which
-     is the whole of the effect. Print it at the size it is really going on the
-     shirt and nothing has been gained, and if 300 DPI art is exported at 50 the
-     RIP lays it down at six times the size with the dots to match.
-
-     300 PPI for print is still right, and it is right HERE too: it belongs in
-     this box. The field cannot say that on its own, so it states the print size
-     it is about to produce. */
-  function dpiHint() {
-    var h = el('dpiH');
+  /* The file's own resolution is a fact, so it is reported, not typed. It is
+     also the ONLY thing that can seed a print size for a file nobody has
+     measured yet - a 1500 px PNG that says 50 DPI arrived as a 30" design,
+     and one that says nothing at all is a guess either way. 0.5.5's long
+     explanation of why a low number is not finer dots is kept, because that
+     file still opens at 30" and somebody still has to be told why. */
+  function sizeHint() {
+    var h = el('pwH');
     if (!h) return;
-    var dpi = +el('dpi').value || 300, it = items[cur];
-    var t = 'The file\u2019s own resolution, read from the PNG when it says. '
-          + 'Not the halftone grid \u2014 all this sets is how big the art prints.';
-    if (it) {
-      t += ' At ' + dpi + ', ' + it.w + '\u00d7' + it.h + ' px prints '
-         + (it.w / dpi).toFixed(1) + '\u2033 \u00d7 ' + (it.h / dpi).toFixed(1) + '\u2033.';
-      if (dpi < 150) {
-        t += ' Low numbers do not make finer dots \u2014 the dots stay the same'
-           + ' millimetres and the artwork gets bigger, so they only look'
-           + ' smaller. If this art is really '
-           + (it.w / 300).toFixed(1) + '\u2033 wide, put 300 here.';
-      }
+    var it = items[cur];
+    if (!it) { h.textContent = 'How big this goes on the shirt. Every millimeter setting above is measured against this.'; return; }
+    var inches = +el('pw').value || 1, dpi = it.w / inches;
+    var t = 'How big this goes on the shirt \u2014 ' + it.w + '\u00d7' + it.h + ' px over '
+          + inches.toFixed(2) + '\u2033 is ' + Math.round(dpi) + ' DPI, printing '
+          + inches.toFixed(2) + '\u2033 \u00d7 ' + (it.h / dpi).toFixed(2) + '\u2033.';
+    if (it.dpi) {
+      t += ' The file itself says ' + it.dpi + ' DPI';
+      t += Math.abs(it.dpi - dpi) < 0.5 ? ' (that is where this came from).'
+                                        : ', which would be ' + (it.w / it.dpi).toFixed(2) + '\u2033.';
+    } else {
+      t += ' The file states no resolution, so this started as a guess \u2014 set it.';
+    }
+    if (dpi < 150) {
+      t += ' At that size the art is coarse: the dots stay the same millimeters,'
+         + ' there is just more artwork beside them, so they only LOOK finer.';
     }
     h.textContent = t;
+    var sh = el('scaleH');
+    if (sh) sh.textContent = 'Same print size, more pixels per dot. Exports at '
+      + Math.round(dpi * (+el('scale').value)) + ' DPI.';
   }
+
   // Shop limits are found once with the test sheet, so remember them.
   // 0.2.1: the shop test showed 0.4 mm holes plug. Drop a gap saved from the old default once.
   try { if (!localStorage.getItem('bth-v021')) { if (localStorage.getItem('bth-gap') === '0.4') localStorage.removeItem('bth-gap'); localStorage.setItem('bth-v021', '1'); } } catch (e) {}
@@ -410,9 +418,9 @@ function bth_shortcode() {
   ['lpi', 'angle', 'min', 'gap', 'solid'].forEach(function (id) {
     try { var v = localStorage.getItem('bth-' + id); if (v !== null) el(id).value = v; } catch (e) {}
   });
-  ['lpi', 'angle', 'min', 'gap', 'solid', 'dpi', 'scale'].forEach(function (id) {
+  ['lpi', 'angle', 'min', 'gap', 'solid', 'pw', 'scale'].forEach(function (id) {
     el(id).addEventListener('input', function () {
-      try { if (id !== 'dpi' && id !== 'scale') localStorage.setItem('bth-' + id, el(id).value); } catch (e) {}
+      try { if (id !== 'pw' && id !== 'scale') localStorage.setItem('bth-' + id, el(id).value); } catch (e) {}
       labels(); schedule();
     });
   });
@@ -746,7 +754,9 @@ function bth_shortcode() {
   function select(i) {
     cur = i;
     bthApplyBg(items[i]);
-    if (items[i].dpi) el('dpi').value = items[i].dpi;
+    // The file's resolution is the only measurement of it we have, so it seeds
+    // the print size. A file that states none is sized as if it were 300 DPI.
+    el('pw').value = (items[i].w / (items[i].dpi || 300)).toFixed(2);
     labels();                       // the print-size hint follows the new file
     chips(); schedule();
   }
