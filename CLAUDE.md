@@ -6,7 +6,7 @@ shortcode exists (BT Portal 0.60.0+, same pattern as the Quote tab and BT Quote)
 
 - Site: boomerts.com (AWS Lightsail Bitnami WordPress, NOT IONOS; Boomer T's is a separate company
   from Duck and Rabbit Co.)
-- Current version: **0.5.4**. Constant `BTH_VERSION`, prefix `bth_`, element ids `bth-`.
+- Current version: **0.5.5**. Constant `BTH_VERSION`, prefix `bth_`, element ids `bth-`.
 - Repo: `strummer95/bt-halftoner` (must stay **public**: the updater reads `manifest.json` through
   `api.github.com` without a token).
 
@@ -163,6 +163,64 @@ smaller than the 0.8 mm minimum dot, so every cell goes solid. **That tension is
 and the two ways out are to leave fine detail solid (lower Artwork starts at) or to print bigger.
 `bthGrid()` puts the cell size and the cell count in the status line so it is visible rather than
 guessed. Do not "fix" the slider; it is not broken.
+
+## The dot-size range, and Image DPI is not the grid (0.5.5)
+
+Two questions from Dillon on the same afternoon, both about sizes, both answered by
+putting a number on screen instead of leaving it to be inferred.
+
+**"i was pciture the dots maybe varying in size too .... to get a better fade out effect,
+and notice this may not do that."** They do vary. Measured on the real engine at the
+defaults (15 LPI, 0.8 mm min, 0.6 mm gap, 300 DPI in), a flat patch at each opacity:
+
+| opacity | ink cover | widest dot |
+|---|---|---|
+| 10% | 11.1% | 0.80 mm |
+| 20% | 19.6% | 0.89 mm |
+| 30% | 29.5% | 1.06 mm |
+| 50% | 49.1% | 1.35 mm |
+| 70% | 68.3% | 1.61 mm |
+| 90% | 98.9% | solid |
+
+- `bthDotRange(s)` returns `{minMm, maxMm, solidAt}`: the smallest dot, the widest one that
+  still has a legal hole around it, and the opacity above which the cell prints solid
+  (`covFor(rGap)`, or **Solid above** if that is lower). `bthRangeText()` words it.
+- It appears **under Lines Per Inch, live while dragging**, and in the status line.
+- **Its cell maths is a second copy of the engine's**, deliberately: `htEngine()` is
+  stringified into a Web Worker, so nothing inside it can be called from the page.
+  `tests/dot-range.test.js` keeps the two honest by running the real engine at four
+  settings and checking the predicted ceiling is where the output actually goes solid.
+- **A LOWER LPI gives a WIDER spread of dot sizes** - 12 LPI is 0.80 to 2.39 mm and holds
+  dots to 91%; 20 LPI is 0.80 to 1.20 mm and goes solid at 70%. That is the opposite of
+  what a detail slider implies, which is the reason it has to be on screen. It is the same
+  physical tension as the 0.5.1 note: at a high LPI the cell approaches the minimum dot and
+  there is nowhere to grow.
+
+**"im used to wanting 300ppi for printing... but it seems like a lower number gets smaller
+dots"**, then **"cuz at 50... its making the dots smaller, even though i didnt change the
+smallest dot setting."** He read the screen correctly; the conclusion is wrong, which is
+the worst place to leave somebody.
+
+Every size in this tool is in millimetres, and **Image DPI is what converts millimetres to
+pixels**. So a low Image DPI really does make the dots fewer pixels across. It does not
+make them smaller. A 1500 px file at 25% opacity, straight off the engine:
+
+| Image DPI | prints | dot |
+|---|---|---|
+| 300 | 5.0&Prime; | 23 px = 0.97 mm |
+| 150 | 10.0&Prime; | 12 px = 1.02 mm |
+| 50 | 30.0&Prime; | 4 px = 1.02 mm |
+
+Same millimetres, same ink coverage. The preview is in pixels, so the dots shrink on
+screen - and the artwork beside them grew by the same six times, which is the entire
+effect. Print it at the size it is really going on the shirt and nothing was gained; export
+300 DPI art as 50 and the RIP lays it down six times too big.
+
+`dpiHint()` states the print size the setting is about to produce ("At 50, 1500x1500 px
+prints 30.0&Prime; x 30.0&Prime;") and, under 150, says in words that low numbers do not
+make finer dots. `select()` calls `labels()` because setting `.value` from the PNG's pHYs
+fires no event. `tests/image-dpi.test.js` pins the invariant: fewer pixels, identical
+millimetres, identical coverage, print size the only thing that moved.
 
 ## A dark color on a black background is not background (0.5.4)
 

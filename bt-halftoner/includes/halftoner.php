@@ -137,7 +137,7 @@ function bth_shortcode() {
 
   <label>Image DPI</label>
   <input id="bth-dpi" type="number" min="72" max="1200" value="300">
-  <div class="ht-hint">Read from the PNG when it says.</div>
+  <div class="ht-hint" id="bth-dpiH">Read from the PNG when it says.</div>
 
   <label>Output resolution</label>
   <select id="bth-scale"><option value="1">Same as image</option><option value="2" selected>2× (rounder dots)</option><option value="4">4× (big files)</option></select>
@@ -348,9 +348,55 @@ function bth_shortcode() {
     el('minV').textContent = (+el('min').value).toFixed(2) + ' mm';
     el('gapV').textContent = (+el('gap').value).toFixed(2) + ' mm';
     var pitch = 25.4 / +el('lpi').value;
-    el('lpiH').textContent = 'Dots ' + pitch.toFixed(2) + ' mm apart. Lower = bigger, further-apart dots.' +
-      (+el('min').value > pitch * 0.9 ? ' Smallest dot is about as big as the spacing, so dots cannot grow: lower this.' : '');
+    el('lpiH').textContent = 'Dots ' + pitch.toFixed(2) + ' mm apart. Lower = bigger, further-apart dots. '
+      + bthRangeText(S());
     el('solidV').textContent = el('solid').value + '%';
+    dpiHint();
+  }
+  /* 0.5.5: Dillon, on a file whose PNG declared 50 DPI: "im confused by this...
+     im used to wanting 300ppi for printing... but it seems like a lower number
+     gets smaller dots and better fades", then "cuz at 50... its making the dots
+     smaller, even though i didnt change the smallest dot setting".
+
+     He is reading it right and the conclusion is still wrong, which is the
+     worst kind of confusion to leave somebody in. Two numbers here both read as
+     dots per inch. LPI is the halftone grid. THIS is the file's own resolution,
+     and the only thing it decides is how big the art prints.
+
+     The dots really do get smaller IN PIXELS, because every size in this tool
+     is set in millimetres and millimetres are converted to pixels through this
+     number. Measured on the real engine, a 1500 px file at 25% opacity:
+
+         300 DPI   prints  5.0 x 2.0 in   dot 23 px = 0.97 mm
+         150 DPI   prints 10.0 x 4.0 in   dot 12 px = 1.02 mm
+          50 DPI   prints 30.0 x 12.0 in  dot  4 px = 1.02 mm
+
+     Same millimetres every time. The preview is in pixels, so the dots shrink
+     on screen - but the artwork beside them grew by the same six times, which
+     is the whole of the effect. Print it at the size it is really going on the
+     shirt and nothing has been gained, and if 300 DPI art is exported at 50 the
+     RIP lays it down at six times the size with the dots to match.
+
+     300 PPI for print is still right, and it is right HERE too: it belongs in
+     this box. The field cannot say that on its own, so it states the print size
+     it is about to produce. */
+  function dpiHint() {
+    var h = el('dpiH');
+    if (!h) return;
+    var dpi = +el('dpi').value || 300, it = items[cur];
+    var t = 'The file\u2019s own resolution, read from the PNG when it says. '
+          + 'Not the halftone grid \u2014 all this sets is how big the art prints.';
+    if (it) {
+      t += ' At ' + dpi + ', ' + it.w + '\u00d7' + it.h + ' px prints '
+         + (it.w / dpi).toFixed(1) + '\u2033 \u00d7 ' + (it.h / dpi).toFixed(1) + '\u2033.';
+      if (dpi < 150) {
+        t += ' Low numbers do not make finer dots \u2014 the dots stay the same'
+           + ' millimetres and the artwork gets bigger, so they only look'
+           + ' smaller. If this art is really '
+           + (it.w / 300).toFixed(1) + '\u2033 wide, put 300 here.';
+      }
+    }
+    h.textContent = t;
   }
   // Shop limits are found once with the test sheet, so remember them.
   // 0.2.1: the shop test showed 0.4 mm holes plug. Drop a gap saved from the old default once.
@@ -701,6 +747,7 @@ function bth_shortcode() {
     cur = i;
     bthApplyBg(items[i]);
     if (items[i].dpi) el('dpi').value = items[i].dpi;
+    labels();                       // the print-size hint follows the new file
     chips(); schedule();
   }
   function chips() {
@@ -754,9 +801,49 @@ function bth_shortcode() {
     return t;
   }
 
+  /* 0.5.5: the dots DO vary in size, but nothing on screen said by how much,
+     and the range is the whole fade. Dillon: "i was pciture the dots maybe
+     varying in size too .... to get a better fade out effect, and notice this
+     may not do that". It does, from the smallest dot up to the one whose hole
+     has shrunk to the minimum gap - above that the holes would plug and the
+     cell prints solid. That ceiling is why a HIGHER LPI gives LESS variation,
+     which is the opposite of what a detail slider implies, so it has to be on
+     screen rather than worked out.
+
+     The cell maths is duplicated from the engine deliberately: the engine is
+     stringified into a Web Worker, so nothing inside htEngine() can be called
+     from out here. tests/dot-range.test.js keeps the two honest by running the
+     real engine against what this predicts. */
+  function bthCovFor(r) {
+    if (r <= 0) return 0;
+    if (r <= 0.5) return Math.PI * r * r;
+    if (r >= Math.SQRT1_2) return 1;
+    var seg = r * r * Math.acos(0.5 / r) - 0.5 * Math.sqrt(r * r - 0.25);
+    return Math.PI * r * r - 4 * seg;
+  }
+  function bthDotRange(s) {
+    var cellMm = 25.4 / s.lpi, rCap = Math.SQRT1_2 + 0.001;
+    var rMin = Math.min(rCap, (s.minDotMm / 2) / cellMm);
+    var rGap = Math.SQRT1_2 - (s.minGapMm / 2) / cellMm;
+    var solid = rGap <= rMin ? bthCovFor(rMin) : bthCovFor(rGap);
+    if (s.solid < solid) solid = s.solid;   // "Solid above" can bite first
+    return { minMm: 2 * rMin * cellMm,
+             maxMm: 2 * Math.max(rMin, rGap) * cellMm,
+             solidAt: solid };
+  }
+  function bthRangeText(s) {
+    var d = bthDotRange(s);
+    if (d.maxMm - d.minMm < 0.02) {
+      return 'Dots stay ' + d.minMm.toFixed(2) + ' mm and never grow'
+           + ' - they only thin out. Lower LPI, or lower the smallest dot.';
+    }
+    return 'Dots grow ' + d.minMm.toFixed(2) + ' mm to ' + d.maxMm.toFixed(2)
+         + ' mm, then print solid above ' + Math.round(d.solidAt * 100) + '% opacity.';
+  }
+
   function report(it, s, ms) {
     var t = (it.w / s.dpi).toFixed(2) + '″ × ' + (it.h / s.dpi).toFixed(2) + '″ · output ' + it.out.w + '×' + it.out.h + 'px @ ' + (s.dpi * s.scale) + ' DPI';
-    t += ' · dots ' + s.minDotMm.toFixed(2) + ' mm and up, gaps ' + s.minGapMm.toFixed(2) + ' mm and up';
+    t += ' · ' + bthRangeText(s) + ' Gaps ' + s.minGapMm.toFixed(2) + ' mm and up.';
     t += bthGrid(it, s);
     if (ms) t += ' · ' + (ms / 1000).toFixed(1) + 's';
     if (it.noAlpha) t += ' · This image has no transparency, so there is nothing to dot. Use a transparent PNG.';
