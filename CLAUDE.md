@@ -6,7 +6,7 @@ shortcode exists (BT Portal 0.60.0+, same pattern as the Quote tab and BT Quote)
 
 - Site: boomerts.com (AWS Lightsail Bitnami WordPress, NOT IONOS; Boomer T's is a separate company
   from Duck and Rabbit Co.)
-- Current version: **0.6.0**. Constant `BTH_VERSION`, prefix `bth_`, element ids `bth-`.
+- Current version: **0.6.1**. Constant `BTH_VERSION`, prefix `bth_`, element ids `bth-`.
 - Repo: `strummer95/bt-halftoner` (must stay **public**: the updater reads `manifest.json` through
   `api.github.com` without a token).
 
@@ -93,6 +93,14 @@ with `edit_posts` (`bth_user_can_use()`).
   by default), so the faint end is light grey ink. That is in the file, not a bug here; the fix is
   the stop colour in Illustrator.
 - Only transparency is dotted. An image with no alpha (JPG) is left solid and the status line says so.
+
+## Several files (0.6.1)
+
+The shop settings are shared by every loaded file; **print size and the background pass are per
+file**. A typed print size is kept on the item (`it.inches`). `exportItem()` must not assume the
+file is the one on screen: it re-derives a stale background (`srcKey`) and takes its own DPI from
+`exportSettings(it)`. `addFiles()` copies the FileList before its first await, because the picker's
+list is live and is cleared right after the call.
 
 ## Background removal (0.3.0 to 0.5.0)
 
