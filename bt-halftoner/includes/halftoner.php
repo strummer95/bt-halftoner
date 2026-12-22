@@ -418,6 +418,7 @@ function bth_shortcode() {
       try { localStorage.removeItem('bth-' + id); } catch (e2) {}
     });
     var it = items[cur];
+    if (it) it.inches = '';
     if (it) el('pw').value = (it.w / (it.dpi || 300)).toFixed(2);
     el('bgon').checked = false;
     el('bgcol').value = '#000000';
@@ -512,6 +513,8 @@ function bth_shortcode() {
   ['lpi', 'angle', 'min', 'gap', 'solid', 'pw', 'scale'].forEach(function (id) {
     el(id).addEventListener('input', function () {
       try { if (id !== 'pw' && id !== 'scale') localStorage.setItem('bth-' + id, el(id).value); } catch (e) {}
+      // Print size belongs to the file, so it stays with it.
+      if (id === 'pw' && items[cur]) items[cur].inches = +el('pw').value > 0 ? el('pw').value : '';
       labels(); schedule();
     });
   });
@@ -663,6 +666,9 @@ function bth_shortcode() {
   }
 
   async function addFiles(list) {
+    // Copy first: the picker's list is live, and clearing the input (so the same
+    // file can be chosen again) empties it while the first file is still opening.
+    list = Array.from(list);
     var added = 0;
     for (var i = 0; i < list.length; i++) {
       var f = list[i];
@@ -752,7 +758,8 @@ function bth_shortcode() {
     return inked ? ramp / inked : 0;
   }
 
-  function bthApplyBg(it) {
+  // quiet: re-derive a file that is not on screen without touching its controls.
+  function bthApplyBg(it, quiet) {
     if (!it) return;
     if (!el('bgon').checked) {
       it.data = it.orig;
@@ -768,8 +775,10 @@ function bth_shortcode() {
     var r = bthRemoveBg(it.orig, it.w, it.h, tol, keep, pick);
     it.data = r.data;
     it.bg = r.bg;
-    el('bgcol').value = bthRgbHex(r.bg);
-    el('bgcolV').textContent = bthAuto ? 'read from the edges' : 'set by you';
+    if (!quiet) {
+      el('bgcol').value = bthRgbHex(r.bg);
+      el('bgcolV').textContent = bthAuto ? 'read from the edges' : 'set by you';
+    }
     it.noAlpha = false;
     it.bgDone = true;
     it.ramp = bthRampShare(it.orig, r.data);
@@ -848,6 +857,7 @@ function bth_shortcode() {
     // The file's resolution is the only measurement of it we have, so it seeds
     // the print size. A file that states none is sized as if it were 300 DPI.
     el('pw').value = (items[i].w / (items[i].dpi || 300)).toFixed(2);
+    if (items[i].inches) el('pw').value = items[i].inches;   // unless you set one
     labels();                       // the print-size hint follows the new file
     chips(); schedule();
   }
@@ -1082,8 +1092,18 @@ function bth_shortcode() {
   window.bthShow = function () { paintBoth(); };
 
   /* ---------- export ---------- */
+  /* The shop settings are shared; the print size and the background pass are
+     per file. A file that is not on screen has to bring its own, or Download all
+     sizes it like the selected one and keeps whatever background state it had
+     when it was last on screen. */
+  function exportSettings(it) {
+    var s = S();
+    if (it !== items[cur]) s.dpi = it.w / (+it.inches || +(it.w / (it.dpi || 300)).toFixed(2));
+    return s;
+  }
   async function exportItem(it) {
-    var s = S(), key = (it.srcKey || 'raw') + '|' + JSON.stringify(s);
+    if (it.srcKey !== bthSrcKey()) bthApplyBg(it, true);
+    var s = exportSettings(it), key = (it.srcKey || 'raw') + '|' + JSON.stringify(s);
     if (!it.out || it.outKey !== key) { busyLabel = 'Halftoning ' + it.name + '…'; it.out = await runHalftone(it, s); it.outKey = key; busyLabel = ''; }
     var c = document.createElement('canvas'); c.width = it.out.w; c.height = it.out.h;
     c.getContext('2d').putImageData(new ImageData(it.out.data, it.out.w, it.out.h), 0, 0);
